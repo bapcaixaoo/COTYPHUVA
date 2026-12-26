@@ -66,6 +66,13 @@ export function renderAudioPopoverHtml(): string {
           <input class="vol-slider grow" type="range" min="0" max="100" value="${s.sfxVolume}" data-audio-vol="sfx" ${s.sfxEnabled ? '' : 'disabled'} />
           <span class="vol-val">${s.sfxVolume}%</span>
         </div>
+        <div class="row-between" style="margin-top:8px;padding-top:7px;border-top:1px dashed var(--line-soft);">
+          <span style="font-weight:700;font-size:12.5px;color:var(--ink-soft);">Giọng đọc (Voiceover)</span>
+          <label class="switch">
+            <input type="checkbox" data-audio-toggle="voice" ${s.voiceEnabled ? 'checked' : ''} ${s.sfxEnabled ? '' : 'disabled'} />
+            <span class="switch-slider"></span>
+          </label>
+        </div>
       </div>
     </div>
   `;
@@ -82,6 +89,7 @@ export function bindAudioPopoverEvents(root: HTMLElement, sound: SoundManager): 
     sound.applyPrefs({
       sfxEnabled: s.sfxEnabled,
       sfxVolume: s.sfxVolume,
+      voiceEnabled: s.voiceEnabled,
       bgmEnabled: s.bgmEnabled,
       bgmVolume: s.bgmVolume,
     });
@@ -97,7 +105,14 @@ export function bindAudioPopoverEvents(root: HTMLElement, sound: SoundManager): 
     const on = (e.target as HTMLInputElement).checked;
     store.setAudio({ sfxEnabled: on });
     syncSound();
-    if (on) sound.play('toggle');
+    if (on) sound.play('ui_switch');
+  });
+
+  root.querySelector<HTMLInputElement>('[data-audio-toggle="voice"]')?.addEventListener('change', (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    store.setAudio({ voiceEnabled: on });
+    syncSound();
+    if (on) sound.play('ui_confirm', 0.6);
   });
 
   root.querySelectorAll<HTMLInputElement>('[data-audio-vol]').forEach((slider) => {
@@ -124,7 +139,7 @@ export function bindAudioPopoverEvents(root: HTMLElement, sound: SoundManager): 
       syncSound();
     });
     slider.addEventListener('change', () => {
-      if (slider.dataset.audioVol === 'sfx') sound.play('toggle');
+      if (slider.dataset.audioVol === 'sfx') sound.play('ui_switch');
     });
   });
 }

@@ -23,6 +23,7 @@ import {
 } from '../../../shared/engine';
 import { EMOTE_KEYS, QUICK_CHATS, type RoomSnapshot } from '../../../shared/protocol';
 import { TOKEN_NAMES, type Action, type GameState, type PlayerState } from '../../../shared/types';
+import { QUICK_REACT_EMOTES, resolveEmoteUrl } from '../emotes';
 import { animateMoneyCounter } from '../fx';
 import type { NetClient } from '../net';
 import type { SoundManager } from '../sound';
@@ -41,14 +42,6 @@ export interface GameHudDeps {
   onOpenHelp: () => void;
   onOpenGameOver: () => void;
 }
-
-const QUICK_REACT_EMOTES = [
-  { emote: 'face_with_tears_of_joy', title: 'Cười lớn' },
-  { emote: 'face_screaming_in_fear', title: 'Toát mồ hôi' },
-  { emote: 'clapping_hands', title: 'Vỗ tay' },
-  { emote: 'red_heart', title: 'Thả tim' },
-  { emote: 'fire', title: 'Cháy quá!' },
-] as const;
 
 export class GameHudView {
   private lastChatDraft = '';
@@ -249,8 +242,8 @@ export class GameHudView {
                 </div>
                 ${
                   bubble
-                    ? `<div class="speech-bubble-hud">
-                        ${bubble.emote ? `<img class="ico" src="/assets/emoji/${esc(bubble.emote)}.png" alt="" />` : ''}
+                    ? `<div class="speech-bubble-hud ${bubble.kind === 'auto' ? 'auto' : ''}">
+                        ${bubble.emote ? `<img class="emote-ico" src="${esc(resolveEmoteUrl(bubble.emote))}" alt="" />` : ''}
                         ${bubble.text ? `<span>${esc(bubble.text)}</span>` : ''}
                       </div>`
                     : ''
@@ -394,8 +387,8 @@ export class GameHudView {
     return `
       <div class="quick-react-bar" title="Thả cảm xúc nhanh">
         ${QUICK_REACT_EMOTES.map(
-          (q) => `<button type="button" class="react-btn" data-quick-emote="${q.emote}" title="${q.title}">
-            <img class="ico" style="width:22px;height:22px;" src="/assets/emoji/${q.emote}.png" alt="" />
+          (q) => `<button type="button" class="react-btn" data-quick-emote="${q.key}" title="${q.title}">
+            <img class="emote-ico-sm" src="${esc(resolveEmoteUrl(q.file))}" alt="${q.title}" />
           </button>`,
         ).join('')}
         <button type="button" class="react-text-btn" data-quick-chat="Sắp phá sản rồi!">Sắp phá sản!</button>
@@ -429,7 +422,7 @@ export class GameHudView {
               .map(
                 (m) => `<div class="chat-msg">
                   <span class="chat-name" style="color:${esc(m.color)}">${esc(m.fromName)}:</span>
-                  ${m.emote ? `<img class="chat-emote" src="/assets/emoji/${esc(m.emote)}.png" alt="" />` : esc(m.text)}
+                  ${m.emote ? `<img class="chat-emote" src="${esc(resolveEmoteUrl(m.emote))}" alt="" />` : esc(m.text)}
                 </div>`,
               )
               .join('');
@@ -440,7 +433,7 @@ export class GameHudView {
               ${EMOTE_KEYS.slice(0, 12)
                 .map(
                   (ek) => `<button type="button" class="emote-btn" data-emote="${ek}">
-                    <img class="ico" src="/assets/emoji/${ek}.png" alt="" />
+                    <img class="emote-ico-sm" src="${esc(resolveEmoteUrl(ek))}" alt="" />
                   </button>`,
                 )
                 .join('')}
@@ -562,11 +555,13 @@ export class GameHudView {
 
   private renderDicePill(dice: [number, number] | null): string {
     if (!dice) return '';
+    const isDouble = dice[0] === dice[1];
     return `
-      <div class="dice-pill">
+      <div class="dice-pill ${isDouble ? 'double' : ''}">
         <span class="die-face ${dice[0] === 1 ? 'one' : ''}">${dice[0]}</span>
         <span class="die-face ${dice[1] === 1 ? 'one' : ''}">${dice[1]}</span>
         <span class="muted">= ${dice[0] + dice[1]}</span>
+        ${isDouble ? '<span class="badge badge-gold">Đôi!</span>' : ''}
       </div>
     `;
   }

@@ -3,6 +3,7 @@ import { BOARD, GROUP_COLORS, formatMoney, isOwnable } from '../../shared/board'
 import { currentPlayer, getPlayer, rentFor } from '../../shared/engine';
 import type { RoomSnapshot } from '../../shared/protocol';
 import type { GameState } from '../../shared/types';
+import { resolveEmoteUrl } from './emotes';
 import { FxManager } from './fx';
 import { NetClient } from './net';
 import { PacingController } from './pacing';
@@ -39,6 +40,7 @@ const sound = new SoundManager(
   {
     sfxEnabled: store.state.sfxEnabled,
     sfxVolume: store.state.sfxVolume,
+    voiceEnabled: store.state.voiceEnabled,
     bgmEnabled: store.state.bgmEnabled,
     bgmVolume: store.state.bgmVolume,
   },
@@ -52,22 +54,42 @@ const boardScene = new BoardScene(
   store.state.ultraLight,
   (cellIndex) => {
     if (store.state.snapshot?.game) {
+      const next = store.state.selectedCell === cellIndex ? null : cellIndex;
       store.setSelectedCell(cellIndex);
-      sound.play('toggle');
+      sound.playPanel(next !== null);
     }
   },
   (hoverInfo) => {
     store.setHoveredCell(hoverInfo);
   },
+  () => {
+    updateSpeech3DPositions();
+  },
 );
 
 let lastUiScreen: 'home' | 'lobby' | 'game' = 'home';
 let workingGameOverlay: GameState | null = null;
+let lastLobbySeatCount = 0;
+let lastLobbyReadyCount = 0;
 
 function commitSnapshot(snapshot: RoomSnapshot): void {
   const prevStatus = store.state.snapshot?.status;
   workingGameOverlay = null;
   store.state.snapshot = snapshot;
+
+  // Thông báo âm thanh êm khi có người vào phòng chờ hoặc bấm sẵn sàng
+  if (snapshot.status === 'lobby') {
+    const readyCount = snapshot.seats.filter((s) => s.ready).length;
+    if (prevStatus === 'lobby') {
+      if (snapshot.seats.length > lastLobbySeatCount) sound.play('ui_notify', 0.85);
+      else if (readyCount > lastLobbyReadyCount) sound.play('ui_confirm', 0.72);
+    }
+    lastLobbySeatCount = snapshot.seats.length;
+    lastLobbyReadyCount = readyCount;
+  } else {
+    lastLobbySeatCount = snapshot.seats.length;
+    lastLobbyReadyCount = 0;
+  }
 
   const inGame = snapshot.status === 'playing' || snapshot.status === 'finished';
   boardScene.setLobbyMode(!inGame);
@@ -118,7 +140,7 @@ function handleToggleUltra(): void {
   const next = !store.state.ultraLight;
   store.setUltraLight(next);
   boardScene.setUltraLight(next);
-  sound.play('toggle');
+  sound.play('ui_switch');
   store.toast(next ? 'Đã bật Chế độ Siêu nhẹ' : 'Đã tắt Chế độ Siêu nhẹ', 'info', 2000);
 }
 
@@ -128,6 +150,7 @@ function handleQuickMute(): void {
   sound.applyPrefs({
     sfxEnabled: store.state.sfxEnabled,
     sfxVolume: store.state.sfxVolume,
+    voiceEnabled: store.state.voiceEnabled,
     bgmEnabled: store.state.bgmEnabled,
     bgmVolume: store.state.bgmVolume,
   });
@@ -216,6 +239,24 @@ function renderHoverTip(): void {
   `;
 }
 
+function updateSpeech3DPositions(): void {
+  const bubbles = store.state.speechBubbles;
+  if (bubbles.length === 0 || !speech3dLayer.firstElementChild) return;
+  const nodes = speech3dLayer.querySelectorAll<HTMLElement>('[data-bubble-player]');
+  nodes.forEach((el) => {
+    const pid = el.dataset.bubblePlayer;
+    if (!pid) return;
+    const pos = boardScene.getPlayerScreenPosition(pid);
+    if (!pos) {
+      el.style.opacity = '0';
+      return;
+    }
+    el.style.opacity = '1';
+    el.style.left = `${Math.round(pos.x)}px`;
+    el.style.top = `${Math.round(pos.y - 6)}px`;
+  });
+}
+
 function renderSpeech3D(): void {
   const bubbles = store.state.speechBubbles;
   const inGame = store.state.snapshot?.status === 'playing' || store.state.snapshot?.status === 'finished';
@@ -227,8 +268,9 @@ function renderSpeech3D(): void {
     .map((b) => {
       const pos = boardScene.getPlayerScreenPosition(b.playerId);
       if (!pos) return '';
-      return `<div class="speech-bubble-3d" style="left:${Math.round(pos.x)}px;top:${Math.round(pos.y - 6)}px;">
-        ${b.emote ? `<img class="ico" style="width:22px;height:22px;" src="/assets/emoji/${esc(b.emote)}.png" alt="" />` : ''}
+      const cls = b.kind === 'auto' ? 'speech-bubble-3d auto' : 'speech-bubble-3d';
+      return `<div class="${cls}" data-bubble-player="${esc(b.playerId)}" style="left:${Math.round(pos.x)}px;top:${Math.round(pos.y - 6)}px;">
+        ${b.emote ? `<img class="emote-ico" src="${esc(resolveEmoteUrl(b.emote))}" alt="" />` : ''}
         ${b.text ? `<span>${esc(b.text)}</span>` : ''}
       </div>`;
     })
@@ -291,15 +333,27 @@ function renderAll(kind = 'all'): void {
 
 store.subscribe(renderAll);
 
-// Đóng popover khi bấm ra ngoài (bubble phase click để không nuốt click của nút khác)
+// Âm thanh click/hover nhẹ nhàng toàn cục (delegated, có throttle trong SoundManager)
+document.addEventListener('pointerenter', (e) => {
+  const target = e.target;
+  if (!(target instanceof Element)) return;
+  if (target.closest('.btn:not(:disabled), .btn-icon, .token-card:not(:disabled), .react-btn, .emote-btn')) {
+    sound.playUiHover();
+  }
+}, true);
+
 document.addEventListener('click', (e) => {
+  const target = e.target;
+  if (!(target instanceof Element)) return;
+  if (target.closest('.btn:not(:disabled), .btn-icon, .token-card:not(:disabled), .react-btn, .emote-btn, .quick-chip, .react-text-btn')) {
+    sound.playUiClick();
+  }
   if (!store.state.openPopover) return;
-  const target = e.target as HTMLElement | null;
   if (
-    target?.closest('[data-popover-box]') ||
-    target?.closest('[data-act="pop-audio"]') ||
-    target?.closest('[data-act="pop-settings"]') ||
-    target?.closest('[data-act="pop-fair"]')
+    target.closest('[data-popover-box]') ||
+    target.closest('[data-act="pop-audio"]') ||
+    target.closest('[data-act="pop-settings"]') ||
+    target.closest('[data-act="pop-fair"]')
   ) {
     return;
   }

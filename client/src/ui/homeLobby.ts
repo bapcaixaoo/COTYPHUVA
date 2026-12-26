@@ -1,5 +1,6 @@
 import { EMOTE_KEYS, QUICK_CHATS, type RoomSnapshot } from '../../../shared/protocol';
 import { TOKENS, TOKEN_NAMES, type GameOptions, type TokenKey } from '../../../shared/types';
+import { resolveEmoteUrl } from '../emotes';
 import type { NetClient } from '../net';
 import type { SoundManager } from '../sound';
 import { extractRoomIdInput, store } from '../state';
@@ -191,7 +192,7 @@ export class HomeLobbyView {
         this.root.querySelectorAll('[data-token]').forEach((b) => b.classList.remove('selected'));
         btn.classList.add('selected');
         this.deps.sound.unlock();
-        this.deps.sound.play('toggle');
+        this.deps.sound.play('ui_select');
       });
     });
 
@@ -217,7 +218,7 @@ export class HomeLobbyView {
       store.toast(res.error, 'err');
       this.renderHome();
     } else {
-      this.deps.sound.play('toggle');
+      this.deps.sound.play('ui_switch');
     }
   }
 
@@ -243,7 +244,7 @@ export class HomeLobbyView {
       store.toast(res.error, 'err');
       this.renderHome();
     } else {
-      this.deps.sound.play('toggle');
+      this.deps.sound.play('ui_switch');
     }
   }
 
@@ -404,7 +405,7 @@ export class HomeLobbyView {
                       .map(
                         (m) => `<div class="chat-msg">
                           <span class="chat-name" style="color:${esc(m.color)}">${esc(m.fromName)}:</span>
-                          ${m.emote ? `<img class="chat-emote" src="/assets/emoji/${esc(m.emote)}.png" alt="" />` : esc(m.text)}
+                          ${m.emote ? `<img class="chat-emote" src="${esc(resolveEmoteUrl(m.emote))}" alt="" />` : esc(m.text)}
                         </div>`,
                       )
                       .join('')
@@ -417,7 +418,7 @@ export class HomeLobbyView {
                       ${EMOTE_KEYS.slice(0, 6)
                         .map(
                           (ek) => `<button type="button" class="emote-btn" data-lobby-emote="${ek}">
-                            <img class="ico" src="/assets/emoji/${ek}.png" alt="" />
+                            <img class="emote-ico-sm" src="${esc(resolveEmoteUrl(ek))}" alt="" />
                           </button>`,
                         )
                         .join('')}
@@ -644,7 +645,7 @@ export class HomeLobbyView {
         store.savePrefs({ token: tok });
         void this.deps.net.updatePlayer({ token: tok }).then((r) => {
           if (!r.ok) store.toast(r.error, 'err');
-          else this.deps.sound.play('toggle');
+          else this.deps.sound.play('ui_select');
         });
       });
     });
@@ -664,7 +665,7 @@ export class HomeLobbyView {
 
     q('[data-act="toggle-ready"]')?.addEventListener('click', () => {
       this.deps.sound.unlock();
-      this.deps.sound.play('toggle');
+      this.deps.sound.play('ui_switch');
       void this.deps.net.updatePlayer({ ready: !myReady });
     });
 

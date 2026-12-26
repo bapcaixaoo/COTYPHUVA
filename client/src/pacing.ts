@@ -79,6 +79,8 @@ export class PacingController {
       if (snapshot.status === 'playing') {
         const cur = snapshot.game.players[snapshot.game.current];
         if (cur) {
+          this.sound.playMatchStart();
+          this.boardScene.triggerTurnFocus(cur.id);
           store.showTurnBanner({ name: cur.name, color: cur.color, turnNo: snapshot.game.turnNo }, 750);
         }
       }
@@ -158,9 +160,11 @@ export class PacingController {
     if (turnChanged && !events.some((e) => e.type === 'dice' || e.type === 'move')) {
       const nextCur = nextGame.players[nextGame.current];
       if (nextCur) {
+        this.sound.playTurnSwitch();
+        this.boardScene.triggerTurnFocus(nextCur.id);
         store.state.animLabel = `Lượt của ${nextCur.name}`;
-        store.showTurnBanner({ name: nextCur.name, color: nextCur.color, turnNo: nextGame.turnNo }, ms(620, 260));
-        await sleep(ms(450, 180));
+        store.showTurnBanner({ name: nextCur.name, color: nextCur.color, turnNo: nextGame.turnNo }, ms(680, 260));
+        await sleep(ms(460, 180));
       }
     }
 
@@ -170,13 +174,20 @@ export class PacingController {
       switch (ev.type) {
         case 'dice': {
           const pl = getPlayer(working, ev.playerId);
+          const isDouble = ev.d[0] === ev.d[1];
           store.state.animLabel = pl ? `${pl.name} đang tung xí ngầu...` : 'Đang tung xí ngầu...';
           store.emit('hud');
-          this.sound.playDiceRoll();
-          await this.boardScene.playDiceRoll(ev.d);
+          this.sound.playDiceShake();
+          await this.boardScene.playDiceRoll(ev.d, () => this.sound.playDiceLand(isDouble));
           working.dice = [ev.d[0], ev.d[1]];
           this.onWorkingState(working);
-          await sleep(ms(260, 120));
+          if (isDouble && !ev.purpose) {
+            store.pushAutoReaction(ev.playerId, 'emote_exclamations', 'Đổ đôi!', 2000);
+            store.toast(`Đổ đôi ${ev.d[0]}-${ev.d[1]}!`, 'ok', 1800);
+            await sleep(ms(420, 180));
+          } else {
+            await sleep(ms(320, 140));
+          }
           break;
         }
         case 'move': {
@@ -191,7 +202,7 @@ export class PacingController {
               ev.steps,
               ev.mode,
               speed,
-              () => this.sound.playStep(),
+              (stepIdx) => this.sound.playStep(stepIdx),
             );
             pl.position = ev.to;
             this.boardScene.syncState(working, { skipDice: true });
@@ -203,7 +214,8 @@ export class PacingController {
         }
         case 'card': {
           const pl = getPlayer(working, ev.playerId);
-          this.sound.play('toggle');
+          this.sound.playCardFlip();
+          if (pl) this.boardScene.emitCardBurst(pl.position, ev.deck);
           store.showCardBanner(
             {
               deck: ev.deck,
@@ -212,28 +224,31 @@ export class PacingController {
             },
             ms(4400, 3200),
           );
-          await sleep(ms(850, 320));
+          await sleep(ms(880, 320));
           break;
         }
         case 'money': {
           if (lastEventType === 'money') {
-            await sleep(ms(320, 140));
+            await sleep(ms(380, 140));
           }
           const pl = getPlayer(working, ev.playerId);
           if (pl) {
             pl.money += ev.delta;
             const pos = this.boardScene.getCellScreenPosition(pl.position);
             this.fx.spawnFloatingMoney(ev.delta, ev.playerId, pos);
-            if (ev.delta > 0) {
-              this.sound.play('coin');
-            } else {
-              this.sound.play('removal-a', 0.8);
-              if (ev.delta <= -150) {
-                this.fx.triggerScreenShake(ev.delta <= -350 ? 'heavy' : 'light');
-              }
+            this.sound.playMoney(ev.delta);
+            if (ev.delta >= 200) {
+              this.boardScene.emitPassGoBurst(pl.position);
+              store.pushAutoReaction(ev.playerId, 'emote_cash', undefined, 2000);
+            } else if (ev.delta <= -300) {
+              this.fx.triggerScreenShake('heavy');
+              store.pushAutoReaction(ev.playerId, 'emote_faceSad', undefined, 2200);
+            } else if (ev.delta <= -150) {
+              this.fx.triggerScreenShake('light');
+              store.pushAutoReaction(ev.playerId, 'emote_drops', undefined, 2000);
             }
             this.onWorkingState(working);
-            await sleep(ms(220, 90));
+            await sleep(ms(240, 100));
           }
           break;
         }
@@ -242,12 +257,15 @@ export class PacingController {
           const pl = getPlayer(working, ev.playerId);
           if (pr && pl) {
             pr.owner = ev.playerId;
+            this.sound.playBuy();
             this.boardScene.syncState(working, { skipTokens: true, skipDice: true });
             this.boardScene.triggerBuildingPop(ev.cell);
             this.boardScene.triggerLandingRipple(ev.cell, pl.color);
+            this.boardScene.emitBuyBurst(ev.cell, pl.color);
+            store.pushAutoReaction(ev.playerId, 'emote_star', undefined, 1900);
             store.toast(`${pl.name} đã chốt đơn ${BOARD[ev.cell].name}!`, 'ok', 2200);
             this.onWorkingState(working);
-            await sleep(ms(240, 80));
+            await sleep(ms(260, 90));
           }
           break;
         }
@@ -257,10 +275,13 @@ export class PacingController {
             pr.houses = ev.houses;
             this.boardScene.syncState(working, { skipTokens: true, skipDice: true });
             this.boardScene.triggerBuildingPop(ev.cell);
-            if (ev.houses === 5) this.sound.playFanfare();
-            else this.sound.play('placement-a');
+            this.boardScene.emitBuildBurst(ev.cell, ev.houses === 5);
+            this.sound.playBuild(ev.houses);
+            if (pr.owner) {
+              store.pushAutoReaction(pr.owner, ev.houses === 5 ? 'emote_stars' : 'emote_idea', undefined, 2000);
+            }
             this.onWorkingState(working);
-            await sleep(ms(220, 80));
+            await sleep(ms(240, 90));
           }
           break;
         }
@@ -269,37 +290,68 @@ export class PacingController {
           if (pr) {
             pr.houses = ev.houses;
             this.boardScene.syncState(working, { skipTokens: true, skipDice: true });
-            this.sound.play('removal-a');
+            this.sound.playDeal();
             this.onWorkingState(working);
           }
           break;
         }
+        case 'mortgage': {
+          this.sound.playDeal();
+          break;
+        }
         case 'jail': {
           const pl = getPlayer(working, ev.playerId);
-          this.sound.play('land');
+          this.sound.playJail();
+          this.boardScene.emitJailPuff(10);
           this.fx.triggerScreenShake('heavy');
+          store.pushAutoReaction(ev.playerId, 'emote_exclamation', undefined, 2400);
           store.toast(`${pl?.name ?? 'Bạn'} vào khám ngồi hóng gió!`, 'warn', 2800);
-          await sleep(ms(320, 120));
+          await sleep(ms(360, 140));
           break;
         }
         case 'freed': {
           const pl = getPlayer(working, ev.playerId);
-          this.sound.play('coin', 0.65);
+          this.sound.playFreed();
+          store.pushAutoReaction(ev.playerId, 'emote_faceHappy', undefined, 1900);
           store.toast(`${pl?.name ?? 'Bạn'} đã được thả khỏi khám!`, 'info', 2200);
+          break;
+        }
+        case 'trade': {
+          if (ev.status === 'proposed') this.sound.play('ui_notify', 0.9);
+          else if (ev.status === 'accepted') {
+            this.sound.play('ui_confirm', 0.9);
+            this.sound.playDeal();
+          } else {
+            this.sound.play('ui_error', 0.75);
+          }
+          break;
+        }
+        case 'auction': {
+          if (ev.status === 'end') this.sound.playDeal();
+          else this.sound.play('ui_notify', 0.8);
           break;
         }
         case 'bankrupt': {
           const pl = getPlayer(working, ev.playerId);
-          this.sound.play('removal-a');
+          this.sound.playJail();
           this.fx.triggerScreenShake('heavy');
+          store.pushAutoReaction(ev.playerId, 'emote_alert', undefined, 2600);
           store.toast(`${pl?.name ?? 'Người chơi'} đã phá sản!`, 'err', 3200);
           await sleep(ms(420, 150));
           break;
         }
         case 'gameOver': {
-          this.sound.playFanfare();
+          const didIWin = ev.winner !== null && ev.winner === store.myPlayerId();
+          this.sound.playGameOver(didIWin);
           this.fx.launchConfetti();
-          await sleep(ms(900, 300));
+          if (ev.winner) {
+            const wPl = getPlayer(nextGame, ev.winner);
+            if (wPl) {
+              this.boardScene.emitPassGoBurst(wPl.position);
+              store.pushAutoReaction(ev.winner, 'emote_hearts', undefined, 3200);
+            }
+          }
+          await sleep(ms(920, 300));
           break;
         }
         default:
@@ -313,5 +365,13 @@ export class PacingController {
     store.state.isAnimating = false;
     store.state.animLabel = '';
     this.onCommitSnapshot(nextSnapshot);
+
+    if (turnChanged && events.some((e) => e.type === 'dice' || e.type === 'move')) {
+      const nextCur = nextGame.players[nextGame.current];
+      if (nextCur) {
+        this.sound.playTurnSwitch();
+        this.boardScene.triggerTurnFocus(nextCur.id);
+      }
+    }
   }
 }

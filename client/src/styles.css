@@ -1008,9 +1008,24 @@ label.field {
   font-weight: 800;
   margin-right: 4px;
 }
+.emote-ico {
+  width: 26px;
+  height: 30px;
+  object-fit: contain;
+  flex-shrink: 0;
+  image-rendering: -webkit-optimize-contrast;
+}
+.emote-ico-sm {
+  width: 21px;
+  height: 24px;
+  object-fit: contain;
+  flex-shrink: 0;
+  image-rendering: -webkit-optimize-contrast;
+}
 .chat-emote {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 30px;
+  object-fit: contain;
   vertical-align: middle;
 }
 .emote-row {
@@ -1122,12 +1137,12 @@ label.field {
 
 .hud-players {
   position: fixed;
-  top: 64px;
+  top: 62px;
   left: 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 222px;
+  gap: 7px;
+  width: 198px;
   z-index: 20;
   pointer-events: none;
 }
@@ -1139,12 +1154,12 @@ label.field {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 10px;
-  border-radius: 16px;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 15px;
   background: var(--paper);
   border: 2.5px solid var(--line);
-  box-shadow: 0 4px 0 #3d2e22;
+  box-shadow: 0 3px 0 #3d2e22;
   transition: transform 0.14s ease, background 0.14s ease;
 }
 .player-island.active-turn {
@@ -1230,6 +1245,11 @@ label.field {
   }
 }
 
+.speech-bubble-hud.auto {
+  background: #fffbeb;
+  border-color: var(--gold-edge);
+  padding: 3px 8px;
+}
 /* Bong bóng thoại bật trên đầu con vật 3D */
 .speech-bubble-3d {
   position: fixed;
@@ -1244,9 +1264,15 @@ label.field {
   box-shadow: 0 3px 0 #3d2e22;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
+  will-change: transform, opacity;
   animation: bubblePop3d 0.22s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+.speech-bubble-3d.auto {
+  background: #fffbeb;
+  border-color: var(--gold-edge);
+  padding: 3px 8px;
 }
 @keyframes bubblePop3d {
   from {
@@ -1484,6 +1510,10 @@ label.field {
   font-family: var(--font-head);
   font-weight: 800;
   font-size: 13px;
+}
+.dice-pill.double {
+  background: #fef9c3;
+  border-color: var(--gold-edge);
 }
 .die-face {
   width: 24px;

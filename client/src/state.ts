@@ -1,5 +1,5 @@
 import type { BgmStatus } from './bgm';
-import type { ChatMessage, EmoteKey, RoomSnapshot, SessionInfo } from '../../shared/protocol';
+import type { ChatMessage, RoomSnapshot, SessionInfo } from '../../shared/protocol';
 import type { DeckKind, TokenKey } from '../../shared/types';
 
 export type DrawerTab = null | 'chat' | 'log' | 'props';
@@ -19,7 +19,8 @@ export interface SpeechBubble {
   fromName: string;
   color: string;
   text?: string;
-  emote?: EmoteKey;
+  emote?: string;
+  kind?: 'chat' | 'auto';
 }
 
 export interface HoveredCellInfo {
@@ -56,6 +57,7 @@ export interface AppState {
   ultraLight: boolean;
   sfxEnabled: boolean;
   sfxVolume: number;
+  voiceEnabled: boolean;
   bgmEnabled: boolean;
   bgmVolume: number;
   bgmStatus: BgmStatus;
@@ -81,6 +83,7 @@ const LS_SEED = 'ctp_seed';
 const LS_ULTRA = 'ctp_ultra_light';
 const LS_SFX_ON = 'ctp_sfx_on';
 const LS_SFX_VOL = 'ctp_sfx_vol';
+const LS_VOICE_ON = 'ctp_voice_on';
 const LS_BGM_ON = 'ctp_bgm_on';
 const LS_BGM_VOL = 'ctp_bgm_vol';
 
@@ -185,9 +188,10 @@ const state: AppState = {
   tradeTargetId: null,
   ultraLight: safeGet(localStorage, LS_ULTRA) === '1',
   sfxEnabled: parseBoolDefault(safeGet(localStorage, LS_SFX_ON), true),
-  sfxVolume: parseVolDefault(safeGet(localStorage, LS_SFX_VOL), 65),
+  sfxVolume: parseVolDefault(safeGet(localStorage, LS_SFX_VOL), 68),
+  voiceEnabled: parseBoolDefault(safeGet(localStorage, LS_VOICE_ON), true),
   bgmEnabled: parseBoolDefault(safeGet(localStorage, LS_BGM_ON), true),
-  bgmVolume: parseVolDefault(safeGet(localStorage, LS_BGM_VOL), 28),
+  bgmVolume: parseVolDefault(safeGet(localStorage, LS_BGM_VOL), 24),
   bgmStatus: 'idle',
   cameraPreset: 'overview',
   cardBanner: null,
@@ -249,6 +253,7 @@ export const store = {
   setAudio(patch: {
     sfxEnabled?: boolean;
     sfxVolume?: number;
+    voiceEnabled?: boolean;
     bgmEnabled?: boolean;
     bgmVolume?: number;
   }): void {
@@ -259,6 +264,10 @@ export const store = {
     if (patch.sfxVolume !== undefined) {
       state.sfxVolume = Math.max(0, Math.min(100, Math.round(patch.sfxVolume)));
       safeSet(localStorage, LS_SFX_VOL, String(state.sfxVolume));
+    }
+    if (patch.voiceEnabled !== undefined) {
+      state.voiceEnabled = patch.voiceEnabled;
+      safeSet(localStorage, LS_VOICE_ON, patch.voiceEnabled ? '1' : '0');
     }
     if (patch.bgmEnabled !== undefined) {
       state.bgmEnabled = patch.bgmEnabled;
@@ -372,7 +381,7 @@ export const store = {
     if (state.drawerTab !== 'chat') {
       state.unreadChat++;
     }
-    // Bật bong bóng thoại nhỏ cạnh thẻ nhân vật & trên đầu con vật 3D trong 3.2s
+    // Bật bong bóng thoại nhỏ cạnh thẻ nhân vật & trên đầu con vật 3D trong 4.5s
     const id = ++bubbleSeq;
     state.speechBubbles = [
       ...state.speechBubbles.filter((b) => b.playerId !== msg.fromId).slice(-3),
@@ -383,6 +392,7 @@ export const store = {
         color: msg.color,
         text: msg.text,
         emote: msg.emote,
+        kind: 'chat',
       },
     ];
     this.emit('bubbles');
@@ -391,6 +401,31 @@ export const store = {
       this.emit('bubbles');
     }, 4500);
     this.emit('chat');
+  },
+
+  pushAutoReaction(playerId: string, kenneyEmote: string, text?: string, ms = 2200): void {
+    // Không ghi đè bong bóng chat của người chơi đang hiển thị
+    if (state.speechBubbles.some((b) => b.playerId === playerId && b.kind === 'chat')) {
+      return;
+    }
+    const id = ++bubbleSeq;
+    state.speechBubbles = [
+      ...state.speechBubbles.filter((b) => b.playerId !== playerId).slice(-3),
+      {
+        id,
+        playerId,
+        fromName: '',
+        color: '#f59e0b',
+        emote: kenneyEmote,
+        text,
+        kind: 'auto',
+      },
+    ];
+    this.emit('bubbles');
+    window.setTimeout(() => {
+      state.speechBubbles = state.speechBubbles.filter((b) => b.id !== id);
+      this.emit('bubbles');
+    }, ms);
   },
 
   myPlayerId(): string | null {

@@ -5,6 +5,7 @@ import { BOARD, isOwnable } from '../../../shared/board';
 import type { GameState, TokenKey } from '../../../shared/types';
 import type { CameraPreset, HoveredCellInfo } from '../state';
 import { TextureLibrary } from './tileTextures';
+import { ParticleSystem } from './particleSystem';
 
 // Kích thước bàn cờ 12.2 x 12.2, tâm cạnh ±5.3
 const CORNER = 1.6;
@@ -27,8 +28,10 @@ const MODEL_PATHS = {
   house3: '/assets/kenney/suburban/building-type-c.glb',
   house4: '/assets/kenney/suburban/building-type-d.glb',
   hotel: '/assets/kenney/commercial/building-skyscraper-a.glb',
+  hotelLuxury: '/assets/kenney/commercial/building-skyscraper-c.glb',
   landmarkA: '/assets/kenney/commercial/building-skyscraper-e.glb',
   landmarkB: '/assets/kenney/commercial/building-a.glb',
+  parasol: '/assets/kenney/commercial/detail-parasol-a.glb',
 
   // Đường phố (City Kit Roads)
   roadStraight: '/assets/kenney/roads/road-straight.glb',
@@ -42,16 +45,21 @@ const MODEL_PATHS = {
   powerBldg: '/assets/kenney/industrial/building-f.glb',
   chimney: '/assets/kenney/industrial/chimney-medium.glb',
   waterTank: '/assets/kenney/industrial/detail-tank.glb',
+  windmill: '/assets/kenney/industrial/windmill.glb',
 
   // Thiên nhiên (Nature Kit)
   treeOak: '/assets/kenney/nature/tree_oak.glb',
   treePine: '/assets/kenney/nature/tree_pineRoundA.glb',
   treePalm: '/assets/kenney/nature/tree_palmShort.glb',
+  treeFall: '/assets/kenney/nature/tree_default_fall.glb',
   bush: '/assets/kenney/nature/plant_bushLarge.glb',
   flowerYellow: '/assets/kenney/nature/flower_yellowA.glb',
   flowerRed: '/assets/kenney/nature/flower_redA.glb',
   flowerPurple: '/assets/kenney/nature/flower_purpleA.glb',
   rock: '/assets/kenney/nature/rock_smallA.glb',
+  bridge: '/assets/kenney/nature/bridge_wood.glb',
+  tent: '/assets/kenney/nature/tent_smallOpen.glb',
+  mushroom: '/assets/kenney/nature/mushroom_redGroup.glb',
 
   // Nhân vật mini (Mini Characters)
   charA: '/assets/kenney/characters/character-female-a.glb',
@@ -95,7 +103,7 @@ interface MoveAnim {
   lastStepIdx: number;
   fromPos: THREE.Vector3;
   toPos: THREE.Vector3;
-  onStep?: () => void;
+  onStep?: (stepIdx: number, cellIdx: number) => void;
   resolve?: () => void;
 }
 
@@ -107,7 +115,15 @@ interface DiceAnim {
   endPos: [THREE.Vector3, THREE.Vector3];
   spins: [THREE.Euler, THREE.Euler];
   finalQuats: [THREE.Quaternion, THREE.Quaternion];
+  impactFired: boolean;
+  onImpact?: () => void;
   resolve?: () => void;
+}
+
+interface TurnFocusAnim {
+  playerId: string;
+  startTime: number;
+  durationMs: number;
 }
 
 interface CameraAnim {
@@ -252,6 +268,9 @@ export class BoardScene {
   private readonly activeArrow: THREE.Group;
   private readonly diceMeshes: [THREE.Mesh, THREE.Mesh];
 
+  private readonly particles: ParticleSystem;
+  private skyTexture: THREE.Texture | null = null;
+  private readonly lobbyFog = new THREE.Fog('#e6f5ff', 30, 68);
   private readonly prototypes = new Map<ModelKey, THREE.Group>();
   private readonly sharedGeos: THREE.BufferGeometry[] = [];
   private readonly sharedMats: THREE.Material[] = [];
@@ -264,7 +283,6 @@ export class BoardScene {
   private lobbyLastFrame = 0;
   private rafId: number | null = null;
   private lobbyTimerId: number | null = null;
-  private idleBobTimerId: number | null = null;
   private lastState: GameState | null = null;
   private pointerDownPos: { x: number; y: number } | null = null;
   private isDragging = false;
@@ -272,6 +290,7 @@ export class BoardScene {
   private lastHoveredIdx: number | null = null;
   private diceAnim: DiceAnim | null = null;
   private cameraAnim: CameraAnim | null = null;
+  private turnFocusAnim: TurnFocusAnim | null = null;
   private disposed = false;
   private assetsReady = false;
   private contextLost = false;
@@ -294,6 +313,7 @@ export class BoardScene {
     initialUltraLight: boolean,
     private readonly onSelectCell: (cellIndex: number) => void,
     private readonly onHoverCell?: (info: HoveredCellInfo | null) => void,
+    private readonly onRender?: () => void,
   ) {
     this.ultraLight = initialUltraLight;
 
@@ -311,13 +331,38 @@ export class BoardScene {
       powerPreference: 'low-power',
     });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(initialUltraLight ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    const dpr = initialUltraLight ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.shadowMap.enabled = !initialUltraLight;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
+
+    // Skybox ban ngày tươi sáng (Kenney Skyboxes, thu nhỏ 2048x1024 JPEG)
+    const skyLoader = new THREE.TextureLoader();
+    skyLoader.load(
+      '/assets/kenney/skybox/skybox-day.jpg',
+      (tex) => {
+        if (this.disposed) {
+          tex.dispose();
+          return;
+        }
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        this.skyTexture = tex;
+        if (!this.ultraLight) {
+          this.scene.background = tex;
+          this.scene.fog = this.lobbyFog;
+          this.requestRender();
+        }
+      },
+      undefined,
+      () => {
+        // Fallback giữ nền CSS gradient nếu không tải được skybox
+      },
+    );
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
@@ -333,11 +378,11 @@ export class BoardScene {
     this.controls.target.set(0, 0, 0.2);
     this.controls.addEventListener('change', this.onControlsChange);
 
-    // Ánh sáng ban ngày pastel ấm áp giúp màu Kenney rực rỡ
-    const hemi = new THREE.HemisphereLight('#fffdf8', '#a3c9b0', 1.48);
+    // Ánh sáng ban ngày ấm áp, dịu mắt giúp màu Kenney rực rỡ
+    const hemi = new THREE.HemisphereLight('#fffdf5', '#9bc7a8', 1.45);
     this.scene.add(hemi);
 
-    this.dirLight = new THREE.DirectionalLight('#fff6df', 1.28);
+    this.dirLight = new THREE.DirectionalLight('#fff2d6', 1.38);
     this.dirLight.position.set(9, 17, 11);
     this.dirLight.castShadow = !initialUltraLight;
     this.dirLight.shadow.mapSize.set(1024, 1024);
@@ -351,7 +396,7 @@ export class BoardScene {
     this.dirLight.shadow.bias = -0.0005;
     this.scene.add(this.dirLight);
 
-    const fillLight = new THREE.DirectionalLight('#e0f2fe', 0.38);
+    const fillLight = new THREE.DirectionalLight('#cfeaff', 0.42);
     fillLight.position.set(-10, 8, -9);
     this.scene.add(fillLight);
 
@@ -459,6 +504,9 @@ export class BoardScene {
     this.scene.add(this.tokenLayer);
     this.scene.add(this.rippleLayer);
 
+    this.particles = new ParticleSystem();
+    this.scene.add(this.particles.group);
+
     // 2 xúc xắc 3D nằm trong khay gỗ
     const dieGeo = new THREE.BoxGeometry(0.58, 0.58, 0.58);
     const dieTex = this.textures.createDiceTextures();
@@ -490,7 +538,6 @@ export class BoardScene {
 
     void this.loadAllAssets();
     this.startLobbyLoopIfNeeded();
-    this.startIdleBobIfNeeded();
     this.requestRender();
   }
 
@@ -511,10 +558,8 @@ export class BoardScene {
   private onVisibilityChange = (): void => {
     if (document.hidden) {
       this.stopLobbyTimer();
-      this.stopIdleBobTimer();
     } else {
       this.startLobbyLoopIfNeeded();
-      this.startIdleBobIfNeeded();
       this.requestRender();
     }
   };
@@ -707,8 +752,8 @@ export class BoardScene {
               ? 0.64
               : key === 'house1' || key === 'house2' || key === 'house3' || key === 'house4'
                 ? 0.3
-                : key === 'hotel'
-                  ? 0.78
+                : key === 'hotel' || key === 'hotelLuxury'
+                  ? 0.8
                   : key === 'roadStraight' || key === 'roadCrossing' || key === 'roadBend'
                     ? 1.01
                     : key === 'streetLight'
@@ -719,29 +764,40 @@ export class BoardScene {
                           ? 1.4
                           : key === 'landmarkB'
                             ? 0.96
-                            : key === 'powerBldg'
-                              ? 0.62
-                              : key === 'chimney'
-                                ? 0.68
-                                : key === 'waterTank'
-                                  ? 0.56
-                                  : key === 'stationBldg' || key === 'jailBldg'
-                                    ? 0.58
-                                    : key === 'treeOak' || key === 'treePine'
-                                      ? 0.85
-                                      : key === 'treePalm'
-                                        ? 0.72
-                                        : key === 'bush'
-                                          ? 0.34
-                                          : key === 'flowerYellow' || key === 'flowerRed' || key === 'flowerPurple'
-                                            ? 0.24
-                                            : key === 'rock'
-                                              ? 0.3
-                                              : key === 'charA' || key === 'charB' || key === 'charC'
-                                                ? 0.42
-                                                : 0.55;
+                            : key === 'parasol'
+                              ? 0.44
+                              : key === 'windmill'
+                                ? 0.95
+                                : key === 'powerBldg'
+                                  ? 0.62
+                                  : key === 'chimney'
+                                    ? 0.68
+                                    : key === 'waterTank'
+                                      ? 0.56
+                                      : key === 'stationBldg' || key === 'jailBldg'
+                                        ? 0.58
+                                        : key === 'treeOak' || key === 'treePine' || key === 'treeFall'
+                                          ? 0.85
+                                          : key === 'treePalm'
+                                            ? 0.72
+                                            : key === 'bridge'
+                                              ? 1.05
+                                              : key === 'tent'
+                                                ? 0.56
+                                                : key === 'mushroom'
+                                                  ? 0.24
+                                                  : key === 'bush'
+                                                    ? 0.34
+                                                    : key === 'flowerYellow' || key === 'flowerRed' || key === 'flowerPurple'
+                                                      ? 0.24
+                                                      : key === 'rock'
+                                                        ? 0.3
+                                                        : key === 'charA' || key === 'charB' || key === 'charC'
+                                                          ? 0.42
+                                                          : 0.55;
           this.prototypes.set(key, normalizePrototype(gltf.scene, targetSize, { flattenY: isRoad }));
-        } catch {
+        } catch (err) {
+          console.warn('[BoardScene] Failed to load model:', key, url, err);
           // nếu 1 model lỗi, dùng fallback an toàn
         }
       }),
@@ -783,13 +839,62 @@ export class BoardScene {
     parent.add(obj);
   }
 
+  /** Vẽ hàng loạt vật thể lặp lại bằng InstancedMesh để giảm draw calls cho GPU onboard */
+  private placeInstanced(
+    parent: THREE.Group,
+    key: ModelKey,
+    items: Array<{ x: number; y: number; z: number; rotY?: number; scale?: number }>,
+  ): void {
+    if (items.length === 0) return;
+    const proto = this.prototypes.get(key);
+    if (!proto) return;
+    if (items.length === 1) {
+      const it = items[0];
+      this.place(parent, key, it.x, it.y, it.z, it.rotY ?? 0, it.scale ?? 1);
+      return;
+    }
+
+    proto.updateMatrixWorld(true);
+    const meshes: THREE.Mesh[] = [];
+    proto.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) meshes.push(obj as THREE.Mesh);
+    });
+
+    const instanceMat = new THREE.Matrix4();
+    const finalMat = new THREE.Matrix4();
+    const quat = new THREE.Quaternion();
+    const pos = new THREE.Vector3();
+    const scl = new THREE.Vector3();
+    const yAxis = new THREE.Vector3(0, 1, 0);
+
+    for (const m of meshes) {
+      const im = new THREE.InstancedMesh(m.geometry, m.material, items.length);
+      im.castShadow = m.castShadow;
+      im.receiveShadow = m.receiveShadow;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        pos.set(it.x, it.y, it.z);
+        quat.setFromAxisAngle(yAxis, it.rotY ?? 0);
+        const s = it.scale ?? 1;
+        scl.set(s, s, s);
+        instanceMat.compose(pos, quat, scl);
+        finalMat.multiplyMatrices(instanceMat, m.matrixWorld);
+        im.setMatrixAt(i, finalMat);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      parent.add(im);
+    }
+  }
+
   private buildCenterDecor(): void {
     this.decorGroup.clear();
     const y = SURFACE_Y - 0.025;
 
-    // 1) Vòng đại lộ nhựa Kenney City Kit (Roads) chạy quanh khu trung tâm
+    // 1) Vòng đại lộ nhựa Kenney City Kit (Roads) bằng InstancedMesh
     const R = 3.98;
     const roadY = y + 0.002;
+    const bendItems: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
+    const lightItems: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
     const corners: [number, number, number][] = [
       [R, R, 0],
       [-R, R, -Math.PI / 2],
@@ -797,26 +902,30 @@ export class BoardScene {
       [R, -R, Math.PI / 2],
     ];
     for (const [cx, cz, ry] of corners) {
-      this.place(this.decorGroup, 'roadBend', cx, roadY, cz, ry);
-      // Trụ đèn đường ở 4 góc đại lộ
-      const lx = cx * 0.86;
-      const lz = cz * 0.86;
-      this.place(this.decorGroup, 'streetLight', lx, y, lz, ry + Math.PI / 4);
+      bendItems.push({ x: cx, y: roadY, z: cz, rotY: ry });
+      lightItems.push({ x: cx * 0.86, y, z: cz * 0.86, rotY: ry + Math.PI / 4 });
     }
+    this.placeInstanced(this.decorGroup, 'roadBend', bendItems);
+    this.placeInstanced(this.decorGroup, 'streetLight', lightItems);
+
+    const straightItems: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
+    const crossItems: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
     for (let k = -3; k <= 3; k++) {
-      const segKey: ModelKey = k === 0 ? 'roadCrossing' : 'roadStraight';
-      // Nam & Bắc: trục đường chạy ngang theo X (rotY = 0)
-      this.place(this.decorGroup, segKey, k, roadY, R, 0);
-      this.place(this.decorGroup, segKey, k, roadY, -R, 0);
-      // Tây & Đông: trục đường chạy dọc theo Z (rotY = Math.PI / 2)
-      this.place(this.decorGroup, segKey, -R, roadY, k, Math.PI / 2);
-      this.place(this.decorGroup, segKey, R, roadY, k, Math.PI / 2);
+      const target = k === 0 ? crossItems : straightItems;
+      target.push({ x: k, y: roadY, z: R, rotY: 0 });
+      target.push({ x: k, y: roadY, z: -R, rotY: 0 });
+      target.push({ x: -R, y: roadY, z: k, rotY: Math.PI / 2 });
+      target.push({ x: R, y: roadY, z: k, rotY: Math.PI / 2 });
     }
+    this.placeInstanced(this.decorGroup, 'roadStraight', straightItems);
+    this.placeInstanced(this.decorGroup, 'roadCrossing', crossItems);
 
-    // 2) Đài phun nước ở tâm quảng trường
+    // 2) Đài phun nước ở tâm quảng trường + dù che nắng xinh xắn
     this.place(this.decorGroup, 'fountain', 0, y, -0.1, 0, 1.0);
+    this.place(this.decorGroup, 'parasol', 1.48, y, 0.92, 0.35, 1.0);
+    this.place(this.decorGroup, 'parasol', -1.48, y, 0.86, -0.45, 0.95);
 
-    // 3) Hồ nước nhỏ xanh ngọc bên góc Tây Bắc công viên + đá + hoa
+    // 3) Hồ nước nhỏ xanh ngọc bên góc Tây Bắc công viên + cầu gỗ + đá + hoa
     const pondGeo = new THREE.CircleGeometry(0.92, 28);
     pondGeo.rotateX(-Math.PI / 2);
     const pondMat = new THREE.MeshStandardMaterial({
@@ -829,34 +938,46 @@ export class BoardScene {
     this.decorGroup.add(pond);
     this.sharedGeos.push(pondGeo);
     this.sharedMats.push(pondMat);
-    this.place(this.decorGroup, 'rock', -2.85, y, -0.18, 0.6);
-    this.place(this.decorGroup, 'rock', -1.55, y, -1.35, 1.8);
-    this.place(this.decorGroup, 'flowerYellow', -2.92, y, -1.12, 0.2);
-    this.place(this.decorGroup, 'flowerRed', -1.48, y, -0.12, 1.2);
+    this.place(this.decorGroup, 'bridge', -2.18, y + 0.01, -0.68, 0.55, 0.92);
+    this.placeInstanced(this.decorGroup, 'rock', [
+      { x: -2.85, y, z: -0.18, rotY: 0.6 },
+      { x: -1.55, y, z: -1.35, rotY: 1.8 },
+    ]);
     this.place(this.decorGroup, 'treePalm', -2.95, y, -1.58, 0.4);
 
     // 4) 2 toà nhà biểu tượng thương mại
     this.place(this.decorGroup, 'landmarkA', -2.35, y, -2.55, Math.PI / 4, 0.95);
     this.place(this.decorGroup, 'landmarkB', 2.45, y, 2.35, -Math.PI / 4, 0.95);
 
-    // 5) Cụm cây sồi/thông/cọ, bụi hoa (Nature Kit) hài hoà trong công viên
-    const parkTrees: [ModelKey, number, number, number][] = [
-      ['treeOak', 2.65, -0.15, 0.3],
-      ['treePine', 1.75, -2.65, 1.1],
-      ['treeOak', -0.95, -2.75, 2.1],
-      ['treePine', 2.95, 1.15, 0.7],
-      ['treeOak', -2.95, 1.15, 1.5],
-      ['bush', 1.55, 0.45, 0.4],
-      ['bush', -1.42, 0.45, 1.2],
-      ['bush', 0.95, -1.45, 2.2],
-      ['flowerPurple', 1.85, 0.12, 0.3],
-      ['flowerYellow', -1.15, 1.05, 0.8],
-      ['flowerRed', 1.15, -2.25, 1.6],
-      ['flowerPurple', 2.32, 0.65, 2.0],
-    ];
-    for (const [k, tx, tz, ry] of parkTrees) {
-      this.place(this.decorGroup, k, tx, y, tz, ry);
-    }
+    // 5) Cụm cây, bụi hoa, nấm (InstancedMesh)
+    this.placeInstanced(this.decorGroup, 'treeOak', [
+      { x: 2.65, y, z: -0.15, rotY: 0.3 },
+      { x: -0.95, y, z: -2.75, rotY: 2.1 },
+      { x: -2.95, y, z: 1.15, rotY: 1.5 },
+    ]);
+    this.placeInstanced(this.decorGroup, 'treePine', [
+      { x: 1.75, y, z: -2.65, rotY: 1.1 },
+      { x: 2.95, y, z: 1.15, rotY: 0.7 },
+    ]);
+    this.place(this.decorGroup, 'treeFall', 2.88, y, -1.35, 0.9, 0.85);
+    this.placeInstanced(this.decorGroup, 'bush', [
+      { x: 1.55, y, z: 0.45, rotY: 0.4 },
+      { x: -1.42, y, z: 0.45, rotY: 1.2 },
+      { x: 0.95, y, z: -1.45, rotY: 2.2 },
+    ]);
+    this.placeInstanced(this.decorGroup, 'flowerYellow', [
+      { x: -2.92, y, z: -1.12, rotY: 0.2 },
+      { x: -1.15, y, z: 1.05, rotY: 0.8 },
+    ]);
+    this.placeInstanced(this.decorGroup, 'flowerRed', [
+      { x: -1.48, y, z: -0.12, rotY: 1.2 },
+      { x: 1.15, y, z: -2.25, rotY: 1.6 },
+    ]);
+    this.placeInstanced(this.decorGroup, 'flowerPurple', [
+      { x: 1.85, y, z: 0.12, rotY: 0.3 },
+      { x: 2.32, y, z: 0.65, rotY: 2.0 },
+    ]);
+    this.place(this.decorGroup, 'mushroom', 2.62, y, -0.82, 0.6, 1.0);
 
     // 6) Nhân vật mini dạo công viên
     this.place(this.decorGroup, 'charA', 1.25, y, -0.25, -Math.PI / 3);
@@ -867,8 +988,6 @@ export class BoardScene {
     this.landmarkLayer.clear();
     const grassY = 0.02;
 
-    // Đặt công trình đặc trưng ở dải cỏ ngoài bàn cờ (mặt cỏ y = 0.02, ngoài mép ô ±6.10, trong viền đảo ±7.25)
-    // để KHÔNG đụng đường phố bên trong và không lơ lửng
     const placeOnTileEdge = (cellIdx: number, key: ModelKey, lx: number, lz: number, rotY = 0, scale = 1) => {
       const l = this.tileLayouts[cellIdx];
       const cos = Math.cos(l.rotY);
@@ -878,9 +997,10 @@ export class BoardScene {
       this.place(this.landmarkLayer, key, wx, grassY, wz, l.rotY + rotY, scale);
     };
 
-    // Nhà Máy Điện (ô 12) + ống khói
+    // Nhà Máy Điện (ô 12) + ống khói + cối xay gió sạch
     placeOnTileEdge(12, 'powerBldg', 0, 1.18, Math.PI, 1.0);
     placeOnTileEdge(12, 'chimney', 0.38, 1.24, Math.PI, 0.9);
+    placeOnTileEdge(12, 'windmill', -0.48, 1.22, Math.PI / 6, 0.95);
 
     // Nhà Máy Nước (ô 28) -> tháp nước
     placeOnTileEdge(28, 'waterTank', 0, 1.18, Math.PI, 1.05);
@@ -893,11 +1013,12 @@ export class BoardScene {
     // Nhà Tù (ô 10) -> trạm gác góc ngoài
     placeOnTileEdge(10, 'jailBldg', -1.12, 1.12, Math.PI * 0.75, 1.0);
 
-    // Công Viên / Nghỉ miễn phí (ô 20)
-    placeOnTileEdge(20, 'treeOak', -1.12, -1.12, 0.5, 0.88);
+    // Công Viên / Nghỉ miễn phí (ô 20) + lều cắm trại + nấm + cây mùa thu
+    placeOnTileEdge(20, 'treeFall', -1.12, -1.12, 0.5, 0.88);
     placeOnTileEdge(20, 'treePine', -0.62, -1.22, 1.2, 0.78);
-    placeOnTileEdge(20, 'bush', -1.22, -0.62, 0.9, 0.88);
-    placeOnTileEdge(20, 'flowerYellow', -0.88, -0.82, 0.2, 1.05);
+    placeOnTileEdge(20, 'tent', -1.18, -0.58, Math.PI * 0.3, 0.95);
+    placeOnTileEdge(20, 'mushroom', -0.85, -0.78, 0.4, 1.05);
+    placeOnTileEdge(20, 'flowerYellow', -0.72, -1.05, 0.2, 1.05);
     placeOnTileEdge(20, 'charC', -0.78, -0.95, Math.PI / 4, 1.0);
 
     // Bắt Đầu (ô 0) -> nhân vật mini vẫy chào ở góc ngoài
@@ -908,25 +1029,32 @@ export class BoardScene {
     placeOnTileEdge(30, 'bush', 1.15, -1.15, 0.4, 0.95);
     placeOnTileEdge(30, 'rock', 1.28, -0.82, 1.4, 0.95);
 
-    // Điểm xuyết cây cối, bụi hoa nhẹ trên dải cỏ viền ngoài đảo
-    const rimDecor: [ModelKey, number, number, number, number][] = [
-      ['treeOak', -2.8, 6.62, 0.4, 0.82],
-      ['bush', -2.25, 6.72, 1.1, 0.85],
-      ['flowerPurple', 2.4, 6.68, 0.6, 1.0],
-      ['treePine', 3.0, 6.6, 1.8, 0.78],
-      ['treeOak', 6.62, 2.8, 0.9, 0.8],
-      ['flowerYellow', 6.68, -2.6, 0.2, 1.0],
-      ['treePine', 6.62, -3.1, 2.1, 0.76],
-      ['treeOak', -6.62, -2.8, 1.5, 0.8],
-      ['flowerRed', -6.7, 2.5, 0.8, 1.0],
-      ['bush', -6.65, -0.8, 0.5, 0.85],
-      ['treePine', 2.8, -6.62, 0.7, 0.78],
-      ['flowerPurple', -2.6, -6.68, 1.3, 1.0],
-      ['treeOak', -3.2, -6.6, 2.4, 0.8],
-    ];
-    for (const [k, rx, rz, ry, sc] of rimDecor) {
-      this.place(this.landmarkLayer, k, rx, grassY, rz, ry, sc);
-    }
+    // Điểm xuyết cây cối, bụi hoa bằng InstancedMesh trên dải cỏ viền ngoài đảo
+    this.placeInstanced(this.landmarkLayer, 'treeOak', [
+      { x: -2.8, y: grassY, z: 6.62, rotY: 0.4, scale: 0.82 },
+      { x: 6.62, y: grassY, z: 2.8, rotY: 0.9, scale: 0.8 },
+      { x: -6.62, y: grassY, z: -2.8, rotY: 1.5, scale: 0.8 },
+      { x: -3.2, y: grassY, z: -6.6, rotY: 2.4, scale: 0.8 },
+    ]);
+    this.placeInstanced(this.landmarkLayer, 'treePine', [
+      { x: 3.0, y: grassY, z: 6.6, rotY: 1.8, scale: 0.78 },
+      { x: 6.62, y: grassY, z: -3.1, rotY: 2.1, scale: 0.76 },
+      { x: 2.8, y: grassY, z: -6.62, rotY: 0.7, scale: 0.78 },
+    ]);
+    this.placeInstanced(this.landmarkLayer, 'bush', [
+      { x: -2.25, y: grassY, z: 6.72, rotY: 1.1, scale: 0.85 },
+      { x: -6.65, y: grassY, z: -0.8, rotY: 0.5, scale: 0.85 },
+    ]);
+    this.placeInstanced(this.landmarkLayer, 'flowerPurple', [
+      { x: 2.4, y: grassY, z: 6.68, rotY: 0.6, scale: 1.0 },
+      { x: -2.6, y: grassY, z: -6.68, rotY: 1.3, scale: 1.0 },
+    ]);
+    this.placeInstanced(this.landmarkLayer, 'flowerYellow', [
+      { x: 6.68, y: grassY, z: -2.6, rotY: 0.2, scale: 1.0 },
+    ]);
+    this.placeInstanced(this.landmarkLayer, 'flowerRed', [
+      { x: -6.7, y: grassY, z: 2.5, rotY: 0.8, scale: 1.0 },
+    ]);
   }
 
   private createTokenGroup(tokenKey: TokenKey, color: string): TokenVisual {
@@ -1049,6 +1177,7 @@ export class BoardScene {
 
     // 1) Đồng bộ quyền sở hữu, cờ 3D, thế chấp & công trình
     const hotelProto = this.prototypes.get('hotel');
+    const hotelLuxuryProto = this.prototypes.get('hotelLuxury') ?? hotelProto;
 
     for (let i = 0; i < 40; i++) {
       const p = state.props[i];
@@ -1084,10 +1213,11 @@ export class BoardScene {
           grp.rotation.y = layout.rotY;
 
           if (p.houses === 5) {
-            const hMesh = hotelProto
-              ? hotelProto.clone(true)
+            const chosenHotel = i >= 26 ? hotelLuxuryProto : hotelProto;
+            const hMesh = chosenHotel
+              ? chosenHotel.clone(true)
               : new THREE.Mesh(this.fallbackHotelGeo, this.fallbackHotelMat);
-            hMesh.position.set(0, hotelProto ? 0 : 0.12, -TILE_D / 2 + 0.22);
+            hMesh.position.set(0, chosenHotel ? 0 : 0.12, -TILE_D / 2 + 0.22);
             grp.add(hMesh);
           } else {
             const spacing = 0.22;
@@ -1191,7 +1321,6 @@ export class BoardScene {
       this.stopLobbyTimer();
       this.setCameraPreset('overview');
     }
-    this.startIdleBobIfNeeded();
   }
 
   private startLobbyLoopIfNeeded(): void {
@@ -1199,17 +1328,25 @@ export class BoardScene {
     if (!this.lobbyMode || this.ultraLight || this.disposed || document.hidden) return;
     this.lobbyLastFrame = performance.now();
     this.lobbyTimerId = window.setInterval(() => {
-      if (!this.lobbyMode || this.ultraLight || this.disposed || document.hidden || this.contextLost) return;
+      if (
+        !this.lobbyMode ||
+        this.ultraLight ||
+        this.disposed ||
+        document.hidden ||
+        this.contextLost ||
+        this.rafId !== null
+      ) {
+        return;
+      }
       const now = performance.now();
-      const dt = Math.min(0.1, (now - this.lobbyLastFrame) / 1000);
+      const dt = Math.min(0.12, (now - this.lobbyLastFrame) / 1000);
       this.lobbyLastFrame = now;
       this.lobbyAngle += dt * 0.08;
       const r = 17.8;
       this.camera.position.set(Math.sin(this.lobbyAngle) * r, 10.6, Math.cos(this.lobbyAngle) * r);
-      this.controls.target.set(0, 0, 0);
-      this.controls.update();
+      this.camera.lookAt(0, 0, 0);
       this.requestRender();
-    }, 45);
+    }, 90);
   }
 
   private stopLobbyTimer(): void {
@@ -1219,36 +1356,53 @@ export class BoardScene {
     }
   }
 
-  private startIdleBobIfNeeded(): void {
-    this.stopIdleBobTimer();
-    if (this.lobbyMode || this.ultraLight || this.disposed || document.hidden) return;
-    // Nhịp nhún nhẹ ~20fps cho con vật đang tới lượt & mũi tên vàng
-    this.idleBobTimerId = window.setInterval(() => {
-      if (this.lobbyMode || this.ultraLight || this.disposed || document.hidden || this.contextLost) return;
-      if (!this.lastState || this.lastState.phase === 'gameOver') return;
-      const cur = this.lastState.players[this.lastState.current];
-      const tv = cur && !cur.bankrupt ? this.tokens.get(cur.id) : null;
-      if (!tv || tv.anim) return;
-      const t = performance.now() / 1000;
-      const bob = Math.abs(Math.sin(t * 3.1)) * 0.08;
-      tv.bodyHolder.position.y = 0.022 + bob;
-      const stretch = 1 + Math.sin(t * 6.2) * 0.04;
-      tv.bodyHolder.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
-      this.activeArrow.position.set(
-        tv.group.position.x,
-        SURFACE_Y + 0.96 + Math.sin(t * 4.2) * 0.1,
-        tv.group.position.z,
-      );
-      this.activeArrow.rotation.y = t * 1.6;
-      this.requestRender();
-    }, 50);
+  /** Hiệu ứng chú ý hữu hạn (~850ms) khi đổi lượt, sau đó dừng hẳn để giữ 0% CPU/GPU lúc đứng yên */
+  triggerTurnFocus(playerId: string): void {
+    if (this.ultraLight || this.disposed) return;
+    const tv = this.tokens.get(playerId);
+    if (!tv || tv.bankrupt) return;
+    this.turnFocusAnim = {
+      playerId,
+      startTime: performance.now(),
+      durationMs: 850,
+    };
+    this.particles.emitTurnHalo(tv.group.position.x, SURFACE_Y, tv.group.position.z, tv.color);
+    this.requestRender();
   }
 
-  private stopIdleBobTimer(): void {
-    if (this.idleBobTimerId !== null) {
-      window.clearInterval(this.idleBobTimerId);
-      this.idleBobTimerId = null;
-    }
+  emitBuyBurst(cellIndex: number, color: string): void {
+    if (this.ultraLight || cellIndex < 0 || cellIndex >= 40) return;
+    const l = this.tileLayouts[cellIndex];
+    this.particles.emitBuyBurst(l.x, SURFACE_Y, l.z, color);
+    this.requestRender();
+  }
+
+  emitBuildBurst(cellIndex: number, isHotel: boolean): void {
+    if (this.ultraLight || cellIndex < 0 || cellIndex >= 40) return;
+    const l = this.tileLayouts[cellIndex];
+    this.particles.emitBuildBurst(l.x, SURFACE_Y, l.z, isHotel);
+    this.requestRender();
+  }
+
+  emitPassGoBurst(cellIndex: number): void {
+    if (this.ultraLight || cellIndex < 0 || cellIndex >= 40) return;
+    const l = this.tileLayouts[cellIndex];
+    this.particles.emitPassGoBurst(l.x, SURFACE_Y, l.z);
+    this.requestRender();
+  }
+
+  emitCardBurst(cellIndex: number, deck: 'chance' | 'chest'): void {
+    if (this.ultraLight || cellIndex < 0 || cellIndex >= 40) return;
+    const l = this.tileLayouts[cellIndex];
+    this.particles.emitCardBurst(l.x, SURFACE_Y, l.z, deck);
+    this.requestRender();
+  }
+
+  emitJailPuff(cellIndex: number): void {
+    if (this.ultraLight || cellIndex < 0 || cellIndex >= 40) return;
+    const l = this.tileLayouts[cellIndex];
+    this.particles.emitJailPuff(l.x, SURFACE_Y, l.z);
+    this.requestRender();
   }
 
   setSelectedCell(cellIndex: number | null): void {
@@ -1265,10 +1419,10 @@ export class BoardScene {
     this.requestRender();
   }
 
-  playDiceRoll(d: [number, number]): Promise<void> {
+  playDiceRoll(d: [number, number], onImpact?: () => void): Promise<void> {
     if (this.diceAnim?.resolve) this.diceAnim.resolve();
     return new Promise((resolve) => {
-      const dur = this.ultraLight ? 320 : 820;
+      const dur = this.ultraLight ? 340 : 860;
       const yaw1 = (Math.random() - 0.5) * 0.65;
       const yaw2 = (Math.random() - 0.5) * 0.65;
       const qYaw1 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw1);
@@ -1293,6 +1447,8 @@ export class BoardScene {
           new THREE.Euler(Math.PI * 2.5, -Math.PI * 3.2, Math.PI * 2),
         ],
         finalQuats: [qEnd1, qEnd2],
+        impactFired: false,
+        onImpact,
         resolve,
       };
       this.requestRender();
@@ -1306,7 +1462,7 @@ export class BoardScene {
     steps: number,
     mode: 'walk' | 'jump',
     speedFactor = 1,
-    onStep?: () => void,
+    onStep?: (stepIdx: number, cellIdx: number) => void,
   ): Promise<void> {
     const tv = this.tokens.get(playerId);
     if (!tv) return Promise.resolve();
@@ -1324,7 +1480,7 @@ export class BoardScene {
           startTime: performance.now(),
           stepMs: dur,
           totalMs: dur,
-          lastStepIdx: 0,
+          lastStepIdx: -1,
           fromPos,
           toPos,
           resolve,
@@ -1346,7 +1502,7 @@ export class BoardScene {
           startTime: performance.now(),
           stepMs,
           totalMs: Math.max(1, path.length - 1) * stepMs,
-          lastStepIdx: 0,
+          lastStepIdx: -1,
           fromPos,
           toPos,
           onStep,
@@ -1419,16 +1575,18 @@ export class BoardScene {
     this.dirLight.castShadow = !on;
     this.decorGroup.visible = !on;
     this.landmarkLayer.visible = !on;
+    this.scene.background = on ? null : this.skyTexture;
+    this.scene.fog = on ? null : this.skyTexture ? this.lobbyFog : null;
     if (on) {
       this.stopLobbyTimer();
-      this.stopIdleBobTimer();
+      this.turnFocusAnim = null;
+      this.particles.clear();
       for (const tv of this.tokens.values()) {
         tv.bodyHolder.position.y = 0.022;
         tv.bodyHolder.scale.setScalar(1);
       }
     } else {
       this.startLobbyLoopIfNeeded();
-      this.startIdleBobIfNeeded();
     }
     this.resize();
     this.requestRender();
@@ -1482,7 +1640,7 @@ export class BoardScene {
       else animating = true;
     }
 
-    if (this.controls.update()) animating = true;
+    if (!this.lobbyMode && this.controls.update()) animating = true;
 
     if (this.diceAnim) {
       const d = this.diceAnim;
@@ -1503,6 +1661,13 @@ export class BoardScene {
           );
         } else {
           mesh.quaternion.copy(d.finalQuats[i]);
+        }
+      }
+      if (!d.impactFired && t >= 0.78) {
+        d.impactFired = true;
+        d.onImpact?.();
+        if (!this.ultraLight) {
+          this.particles.emitDiceBurst(0, SURFACE_Y + 0.35, 2.02, d.target[0] === d.target[1]);
         }
       }
       if (t >= 1) {
@@ -1538,16 +1703,20 @@ export class BoardScene {
         tv.group.position.y = SURFACE_Y + Math.sin(t * Math.PI) * 2.5;
         tv.bodyHolder.scale.set(0.92, 1.15, 0.92);
       } else {
-        // Nhảy hop & bounce kiểu con vật qua từng ô + nhún dẹt khi đáp
+        // Nhảy hop & bounce kiểu con vật qua từng ô + bụi particle + nhún dẹt khi đáp
         const segFloat = elapsed / a.stepMs;
         const segIdx = Math.min(a.path.length - 2, Math.floor(segFloat));
-        if (segIdx > a.lastStepIdx) {
-          a.lastStepIdx = segIdx;
-          a.onStep?.();
-        }
-        const localT = segFloat - segIdx;
         const fromIdx = a.path[segIdx];
         const toIdx = a.path[segIdx + 1];
+        if (segIdx > a.lastStepIdx) {
+          a.lastStepIdx = segIdx;
+          a.onStep?.(segIdx, fromIdx);
+          if (!this.ultraLight) {
+            const lp = this.tileLayouts[fromIdx];
+            this.particles.emitStepDust(lp.x, SURFACE_Y, lp.z);
+          }
+        }
+        const localT = segFloat - segIdx;
         const p1 = this.tileLayouts[fromIdx];
         const p2 = this.tileLayouts[toIdx];
         tv.group.position.x = p1.x + (p2.x - p1.x) * localT;
@@ -1589,13 +1758,43 @@ export class BoardScene {
       p.group.scale.setScalar(Math.max(0.05, s));
     }
 
+    if (this.turnFocusAnim) {
+      const f = this.turnFocusAnim;
+      const t = (now - f.startTime) / f.durationMs;
+      const tv = this.tokens.get(f.playerId);
+      if (t >= 1 || !tv || tv.bankrupt || tv.anim) {
+        if (tv && !tv.anim) {
+          tv.bodyHolder.position.y = 0.022;
+          tv.bodyHolder.scale.setScalar(1);
+        }
+        this.turnFocusAnim = null;
+      } else {
+        animating = true;
+        const hop = Math.abs(Math.sin(t * Math.PI * 2)) * (1 - t * 0.45);
+        tv.bodyHolder.position.y = 0.022 + hop * 0.22;
+        const sy = 0.94 + hop * 0.14;
+        const sxz = 1 / Math.sqrt(sy);
+        tv.bodyHolder.scale.set(sxz, sy, sxz);
+        this.activeArrow.position.set(
+          tv.group.position.x,
+          SURFACE_Y + 0.96 + hop * 0.16,
+          tv.group.position.z,
+        );
+        this.activeArrow.rotation.y = t * Math.PI * 2;
+      }
+    }
+
+    if (this.particles.update(now)) {
+      animating = true;
+    }
+
     if (this.lastState) {
       const cur = this.lastState.players[this.lastState.current];
       const tv = cur && !cur.bankrupt ? this.tokens.get(cur.id) : null;
       if (tv) {
         this.activeRing.position.x = tv.group.position.x;
         this.activeRing.position.z = tv.group.position.z;
-        if (!tv.anim && this.activeArrow.visible) {
+        if (!tv.anim && this.activeArrow.visible && !this.turnFocusAnim) {
           this.activeArrow.position.x = tv.group.position.x;
           this.activeArrow.position.z = tv.group.position.z;
         }
@@ -1603,6 +1802,7 @@ export class BoardScene {
     }
 
     this.renderer.render(this.scene, this.camera);
+    this.onRender?.();
 
     if (animating) {
       this.requestRender();
@@ -1673,10 +1873,15 @@ export class BoardScene {
   dispose(): void {
     this.disposed = true;
     this.stopLobbyTimer();
-    this.stopIdleBobTimer();
+    this.turnFocusAnim = null;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
+    }
+    this.particles.dispose();
+    if (this.skyTexture) {
+      this.skyTexture.dispose();
+      this.skyTexture = null;
     }
     if (this.diceAnim?.resolve) this.diceAnim.resolve();
     for (const tv of this.tokens.values()) {
