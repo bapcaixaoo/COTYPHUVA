@@ -37,6 +37,7 @@ import * as arcane_star_fall from './effects/arcane/star-fall.js';
 import * as shadow_dark_explosion from './effects/shadow/dark-explosion.js';
 import * as ui_confetti from './effects/ui/confetti.js';
 import * as ui_coin_collect from './effects/ui/coin-collect.js';
+import * as ui_achievement from './effects/ui/achievement.js';
 import * as transitions_star_iris from './effects/transitions/star-iris.js';
 import type { PixelFxModule } from './types';
 
@@ -80,6 +81,7 @@ export const PIXEL_FX_REGISTRY = {
   'shadow/dark-explosion': shadow_dark_explosion as unknown as PixelFxModule,
   'ui/confetti': ui_confetti as unknown as PixelFxModule,
   'ui/coin-collect': ui_coin_collect as unknown as PixelFxModule,
+  'ui/achievement': ui_achievement as unknown as PixelFxModule,
   'transitions/star-iris': transitions_star_iris as unknown as PixelFxModule,
 } as const;
 

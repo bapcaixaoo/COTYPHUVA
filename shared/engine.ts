@@ -25,7 +25,6 @@ import {
   type ColorGroup,
 } from './board';
 import { CHANCE_CARDS, CHEST_CARDS, type Card } from './cards';
-import { shuffleRanges, shuffleWith } from './fair';
 import type {
   Action,
   ActionResult,
@@ -278,23 +277,28 @@ function checkInstantVictory(s: GameState, ev: GameEvent[]): boolean {
 
 // ----------------------------------------------------------------- khởi tạo
 
+function shuffleWithRng<T>(arr: readonly T[], rng: Rng): T[] {
+  const a = arr.slice();
+  if (a.length <= 1) return a;
+  const draws = rng.nextInts(Array.from({ length: a.length - 1 }, (_, k) => a.length - k));
+  let k = 0;
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = draws[k++];
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
 export function createGame(
   players: NewPlayer[],
   options: GameOptions,
   rng: Rng,
-  fair: { commit: string; clientSeed: string },
   now = Date.now(),
 ): { state: GameState; events: GameEvent[] } {
   if (players.length < 2) throw new Error('Cần ít nhất 2 người chơi');
-  const [first] = rng.draw('first', [players.length], (v) => `Người đi đầu: ${players[v[0]].name}`);
-  const chance = shuffleWith(
-    CHANCE_CARDS.map((_, i) => i),
-    rng.draw('shuffle-chance', shuffleRanges(CHANCE_CARDS.length), () => 'Xáo bộ thẻ Cơ Hội'),
-  );
-  const chest = shuffleWith(
-    CHEST_CARDS.map((_, i) => i),
-    rng.draw('shuffle-chest', shuffleRanges(CHEST_CARDS.length), () => 'Xáo bộ thẻ Khí Vận'),
-  );
+  const [first] = rng.nextInts([players.length]);
+  const chance = shuffleWithRng(CHANCE_CARDS.map((_, i) => i), rng);
+  const chest = shuffleWithRng(CHEST_CARDS.map((_, i) => i), rng);
   const state: GameState = {
     seq: 1,
     phase: 'preRoll',
@@ -336,7 +340,6 @@ export function createGame(
     turnDeadline: null,
     turnDurationSec: options.turnSeconds,
     animLockUntil: null,
-    fair: { commit: fair.commit, clientSeed: fair.clientSeed, count: 0, recent: [] },
   };
   log(state, `Ván đấu bắt đầu! ${players[first].name} được chọn đi trước.`, 'info');
   return { state, events: [] };
@@ -420,18 +423,15 @@ function walk(s: GameState, ev: GameEvent[], pl: PlayerState, steps: number, col
   }
 }
 
-function rollDice(rng: Rng, pl: PlayerState): [number, number] {
-  const v = rng.draw('dice', [6, 6], (x) => `${pl.name}: ${x[0] + 1} + ${x[1] + 1}`);
+function rollDice(rng: Rng, _pl: PlayerState): [number, number] {
+  const v = rng.nextInts([6, 6]);
   return [v[0] + 1, v[1] + 1];
 }
 
 // ----------------------------------------------------------------- xử lý ô góc & ô dừng chân
 
 function triggerStartGift(s: GameState, ev: GameEvent[], rng: Rng, pl: PlayerState) {
-  const [roll] = rng.draw('start-gift', [4], (v) => {
-    const names = ['Thưởng nóng +400K', 'Nâng miễn phí +1 cấp đất', 'Thẻ Miễn Thuê & Thuế', 'Mở Lễ Hội miễn phí'];
-    return `${pl.name} mở quà Start: ${names[v[0]]}`;
-  });
+  const [roll] = rng.nextInts([4]);
 
   if (roll === 0) {
     ev.push({

@@ -13,12 +13,20 @@ import {
 } from '../../shared/board';
 import { getPlayer } from '../../shared/engine';
 import type { RoomSnapshot } from '../../shared/protocol';
-import type { GameEvent, GameState } from '../../shared/types';
+import type { GameEvent, GameState, WinKind } from '../../shared/types';
 import type { FxManager } from './fx';
 import type { PixelFxOverlay } from './fx/pixelFxOverlay';
 import type { BoardScene } from './scene/boardScene';
 import type { SoundManager } from './sound';
 import { store } from './state';
+
+const VICTORY_TITLES: Record<WinKind, string> = {
+  bankrupt: 'Tỷ Phú Độc Tôn',
+  time: 'Tỷ Phú Độc Tôn',
+  monopoly3: 'Độc Quyền 3 Nhóm Màu',
+  hotels6: 'Ông Trùm 6 Khách Sạn',
+  beaches4: 'Chúa Đảo 4 Bãi Biển',
+};
 
 interface QueuedBatch {
   prevGame: GameState;
@@ -667,16 +675,30 @@ export class PacingController {
         }
         case 'gameOver': {
           const didIWin = ev.winner !== null && ev.winner === store.myPlayerId();
+          const wPl = ev.winner ? getPlayer(nextGame, ev.winner) : null;
+          store.state.animLabel = wPl ? `Chúc mừng ${wPl.name}!` : 'Trận đấu kết thúc!';
+          store.emit('hud');
+
           this.sound.playGameOver(didIWin);
           this.fx.launchConfetti();
-          if (ev.winner) {
-            const wPl = getPlayer(nextGame, ev.winner);
-            if (wPl) {
-              this.boardScene.emitFireworksBurst(wPl.position);
-              store.pushAutoReaction(ev.winner, 'emote_hearts', 'Vô địch!', 3200);
-            }
+          this.boardScene.startVictoryCelebration(ev.winner);
+          this.pixelFx.playVictoryCelebration(ev.winner);
+
+          if (wPl) {
+            this.boardScene.emitFireworksBurst(wPl.position);
+            store.pushAutoReaction(ev.winner!, 'emote_hearts', 'Vô địch!', 3200);
+            store.showVictoryBanner({
+              winnerName: wPl.name,
+              winnerColor: wPl.color,
+              winnerToken: wPl.token,
+              winKind: ev.winKind,
+              titleBadge: VICTORY_TITLES[ev.winKind] ?? 'Tỷ Phú Độc Tôn',
+              reason: ev.reason,
+            });
           }
-          await sleep(ms(1050, 340));
+
+          await sleep(Math.round(2650 * speed));
+          store.clearVictoryBanner();
           break;
         }
         default:

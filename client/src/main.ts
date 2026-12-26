@@ -12,6 +12,7 @@ import {
 import type { RoomSnapshot } from '../../shared/protocol';
 import type { GameState } from '../../shared/types';
 import { resolveEmoteUrl } from './emotes';
+import { FullscreenController } from './fullscreen';
 import { FxManager } from './fx';
 import { PixelFxOverlay } from './fx/pixelFxOverlay';
 import { NetClient } from './net';
@@ -35,6 +36,7 @@ app.innerHTML = `
   <div class="fx-layer" id="fx-layer"></div>
   <div class="modal-root" id="modal-root"></div>
   <div class="toast-layer" id="toast-layer"></div>
+  <div id="rotate-hint-layer"></div>
 `;
 
 const canvasLayer = document.getElementById('canvas-layer')!;
@@ -44,6 +46,7 @@ const speech3dLayer = document.getElementById('speech-3d-layer')!;
 const fxLayer = document.getElementById('fx-layer')!;
 const modalRoot = document.getElementById('modal-root')!;
 const toastLayer = document.getElementById('toast-layer')!;
+const rotateHintLayer = document.getElementById('rotate-hint-layer')!;
 
 const sound = new SoundManager(
   {
@@ -159,6 +162,29 @@ pixelFx = new PixelFxOverlay(fxLayer, {
   playerScreenPos: (id) => boardScene.getPlayerScreenPosition(id),
 });
 
+function renderRotateHint(): void {
+  if (!fullscreen.shouldShowRotateHint()) {
+    rotateHintLayer.innerHTML = '';
+    return;
+  }
+  rotateHintLayer.innerHTML = `
+    <div class="rotate-hint-bar" role="status">
+      <span>Xoay ngang điện thoại để xem bàn cờ rộng hơn</span>
+      <button type="button" class="btn-icon-sm" data-dismiss-rotate title="Đóng">×</button>
+    </div>
+  `;
+  rotateHintLayer.querySelector('[data-dismiss-rotate]')?.addEventListener('click', () => {
+    fullscreen.dismissRotateHint();
+  });
+}
+
+const fullscreen = new FullscreenController(() => {
+  boardScene.resize();
+  pixelFx.resize();
+  renderRotateHint();
+  store.emit('prefs');
+});
+
 let lastUiScreen: 'home' | 'lobby' | 'game' = 'home';
 let workingGameOverlay: GameState | null = null;
 let lastLobbySeatCount = 0;
@@ -210,6 +236,9 @@ function commitSnapshot(snapshot: RoomSnapshot): void {
   if (!inGame) hoverTipLayer.innerHTML = '';
 
   if (prevStatus === 'finished' && snapshot.status === 'lobby') {
+    boardScene.stopVictoryCelebration();
+    pixelFx.stopVictoryCelebration();
+    store.clearVictoryBanner();
     store.state.modal = null;
     store.state.selectedCell = null;
     store.state.cardBanner = null;
@@ -219,6 +248,9 @@ function commitSnapshot(snapshot: RoomSnapshot): void {
   }
 
   if (prevStatus !== 'playing' && snapshot.status === 'playing') {
+    boardScene.stopVictoryCelebration();
+    pixelFx.stopVictoryCelebration();
+    store.clearVictoryBanner();
     store.state.openPopover = null;
     store.state.drawerTab = null;
     store.state.unreadChat = 0;
@@ -283,19 +315,18 @@ const net = new NetClient({
   onState: (snapshot: RoomSnapshot) => pacing.onSnapshot(snapshot),
   onEvents: (payload) => pacing.onEvents(payload.seq, payload.events),
   onChat: (msg) => store.pushChat(msg),
-  onReveal: (reveal) => {
-    if (store.state.snapshot) {
-      store.state.snapshot.reveal = reveal;
-      store.emit('modal');
-      store.emit('hud');
-    }
-  },
 });
+
+const handleToggleFullscreen = () => {
+  void fullscreen.toggle();
+};
 
 const homeLobby = new HomeLobbyView(uiRoot, {
   net,
   sound,
   onSetGraphicsMode: handleSetGraphicsMode,
+  onToggleFullscreen: handleToggleFullscreen,
+  isFullscreen: () => fullscreen.isActive(),
   onOpenHelp: () => store.setModal('help'),
   onOpenWardrobe: () => store.setModal('wardrobe'),
 });
@@ -304,7 +335,8 @@ const gameHud = new GameHudView(uiRoot, {
   net,
   sound,
   onSetGraphicsMode: handleSetGraphicsMode,
-  onOpenFair: () => store.setModal('fair'),
+  onToggleFullscreen: handleToggleFullscreen,
+  isFullscreen: () => fullscreen.isActive(),
   onOpenHelp: () => store.setModal('help'),
   onOpenGameOver: () => store.setModal('gameover'),
 });
@@ -467,8 +499,7 @@ document.addEventListener('click', (e) => {
   if (
     target.closest('[data-popover-box]') ||
     target.closest('[data-act="pop-audio"]') ||
-    target.closest('[data-act="pop-settings"]') ||
-    target.closest('[data-act="pop-fair"]')
+    target.closest('[data-act="pop-settings"]')
   ) {
     return;
   }
@@ -525,7 +556,6 @@ function onKeyDown(e: KeyboardEvent): void {
     gameHud.toggleEmotePopover();
     return;
   }
-  if (key === 'f' && store.state.snapshot) { store.setModal(store.state.modal === 'fair' ? null : 'fair'); return; }
 
   const snap = store.state.snapshot;
   const game = snap?.game;
@@ -569,7 +599,6 @@ if (initialRoomId) {
       name: store.state.prefName || undefined,
       token: store.state.prefToken,
       color: store.state.prefColor,
-      clientSeedPart: store.state.prefSeed || undefined,
       createIfMissing: false,
     })
     .then((res) => {
@@ -585,6 +614,7 @@ window.addEventListener('beforeunload', () => {
   window.clearInterval(clockTimer);
   window.removeEventListener('keydown', onKeyDown);
   pacing.reset();
+  fullscreen.dispose();
   pixelFx.dispose();
   fx.dispose();
   sound.dispose();

@@ -38,7 +38,7 @@ export type SoundKey =
   | 'sell_cash'
   | 'forced_sell';
 
-export type VoiceKey = 'vo_ready' | 'vo_go' | 'vo_level_up' | 'vo_you_win' | 'vo_game_over' | 'vo_congrats' | 'vo_hurry';
+export type VoiceKey = 'vo_ready' | 'vo_go' | 'vo_level_up' | 'vo_you_win' | 'vo_you_lose' | 'vo_game_over' | 'vo_congrats' | 'vo_hurry';
 
 type AnyAudioKey = SoundKey | VoiceKey;
 
@@ -522,9 +522,17 @@ export class SoundManager {
   }
 
   playGameOver(didIWin: boolean): void {
+    this.bgm.duckVolume(0.25, 3400);
+    this.play('festival_firework', 0.92);
     this.play('coin_big', 1.0);
-    window.setTimeout(() => this.play('build_hotel', 0.88, 1.08), 180);
-    window.setTimeout(() => this.playVoice(didIWin ? 'vo_you_win' : 'vo_game_over', true), 260);
+    if (didIWin) {
+      window.setTimeout(() => this.play('build_hotel', 0.88, 1.08), 180);
+      window.setTimeout(() => this.playVoice('vo_you_win', true), 220);
+      window.setTimeout(() => this.playVoice('vo_congrats', true), 1350);
+    } else {
+      window.setTimeout(() => this.play('money_loss', 0.65, 0.92), 180);
+      window.setTimeout(() => this.playVoice('vo_you_lose', true), 260);
+    }
   }
 
   playDemolish(): void {

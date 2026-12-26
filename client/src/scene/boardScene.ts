@@ -20,6 +20,12 @@ import { getPetById, type GameState, type TokenKey } from '../../../shared/types
 import type { HoveredCellInfo } from '../state';
 import { ParticleSystem } from './particleSystem';
 import { TextureLibrary } from './tileTextures';
+import { ZooEnvironment } from './zooEnvironment';
+
+// Tốc độ di chuyển quân cờ Con Vật tăng đúng 1.2x (không ảnh hưởng nhịp thẻ/xúc xắc/tiền)
+const PET_SPEED_MULTIPLIER = 1.2;
+const STEP_DURATION_MS = Math.round(400 / PET_SPEED_MULTIPLIER); // ~333ms/ô
+const STEP_DURATION_ULTRA_MS = Math.round(180 / PET_SPEED_MULTIPLIER); // 150ms/ô
 
 // Bàn cờ 32 ô Hình Thoi 45° tỷ lệ chữ nhật gọn (1.625x):
 // 4 góc (2.34) + 7 ô/cạnh (1.44 × 2.34) => Tổng cạnh = 2*2.34 + 7*1.44 = 14.76
@@ -286,6 +292,13 @@ export class BoardScene {
   private readonly tokens = new Map<string, TokenVisual>();
 
   private readonly outerWorldGroup = new THREE.Group();
+  private readonly zoo: ZooEnvironment;
+  private readonly victoryStageGroup = new THREE.Group();
+  private readonly victoryRingMat: THREE.MeshBasicMaterial;
+  private readonly victoryBeamMat: THREE.MeshBasicMaterial;
+  private victoryWinnerId: string | null = null;
+  private victoryStartMs = 0;
+  private lastVictoryBurstMs = 0;
   private readonly centerCityLayer = new THREE.Group();
   private readonly landmarkLayer = new THREE.Group();
   private readonly tokenLayer = new THREE.Group();
@@ -329,9 +342,9 @@ export class BoardScene {
 
   private ultraLight: boolean;
   private paused = false;
-  private ambientTimerId: number | null = null;
   private ambientClock = 0;
   private lastRenderEndMs = 0;
+  private lastAmbientTickMs = 0;
   private rafId: number | null = null;
   private lastTickFrameMs = 0;
   private slowFpsAccumMs = 0;
@@ -402,8 +415,8 @@ export class BoardScene {
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
 
-    // FOV hẹp gần trực giao Isometric 19° — khóa cứng tuyệt đối (bỏ OrbitControls)
-    this.camera = new THREE.PerspectiveCamera(19, width / height, 1, 220);
+    // FOV 21° & góc nghiêng 27.5° giúp đường chéo ngang rộng bề thế, fit sát màn hình hơn
+    this.camera = new THREE.PerspectiveCamera(21, width / height, 1, 220);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !initialUltraLight,
@@ -579,10 +592,42 @@ export class BoardScene {
     }
 
     this.buildOuterOcean();
+    this.zoo = new ZooEnvironment(this.loader);
+    this.outerWorldGroup.add(this.zoo.group);
     this.buildBoardBase();
     this.buildJailCageAndSirens();
     this.buildAirplaneMesh();
     this.buildFestivalRocketMesh();
+
+    // Sân khấu hào quang / spotlight chiến thắng trên quân cờ người vô địch
+    const vRingGeo = new THREE.RingGeometry(0.55, 1.05, 32);
+    vRingGeo.rotateX(-Math.PI / 2);
+    this.victoryRingMat = new THREE.MeshBasicMaterial({
+      color: '#fde047',
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const vRing = new THREE.Mesh(vRingGeo, this.victoryRingMat);
+    vRing.position.y = 0.04;
+
+    const vBeamGeo = new THREE.CylinderGeometry(1.15, 0.72, 4.6, 20, 1, true);
+    this.victoryBeamMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.28,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const vBeam = new THREE.Mesh(vBeamGeo, this.victoryBeamMat);
+    vBeam.position.y = 2.3;
+    this.victoryStageGroup.add(vRing, vBeam);
+    this.victoryStageGroup.visible = false;
+    this.boardRoot.add(this.victoryStageGroup);
+    this.sharedGeos.push(vRingGeo, vBeamGeo);
+    this.sharedMats.push(this.victoryRingMat, this.victoryBeamMat);
 
     // Vòng chọn ô
     const selGeo = new THREE.PlaneGeometry(TILE_W + 0.08, TILE_D + 0.08);
@@ -694,20 +739,20 @@ export class BoardScene {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
 
-    // Góc lài ngang rộng (32°, FOV 19°) như ảnh mẫu để thấy rõ chi tiết từng ô thẻ ở cả 4 cạnh
-    const elev = (32 * Math.PI) / 180;
+    // Góc nghiêng 27.5° / FOV 21°: mở rộng đường chéo ngang Nhà Tù ↔ Sân Bay & kéo gần fit màn hình tối ưu
+    const elev = (27.5 * Math.PI) / 180;
     const vFov = (this.camera.fov * Math.PI) / 180;
     const tanV = Math.tan(vFov / 2);
     const tanH = tanV * aspect;
 
-    const halfH = 7.35;
-    const halfW = 13.0;
+    const halfH = 6.5;
+    const halfW = 12.0;
     const distV = halfH / tanV;
     const distH = halfW / tanH;
     const dist = Math.max(distV, distH);
 
     const targetY = 0;
-    const targetZ = 1.15;
+    const targetZ = 0.9;
     this.camera.position.set(0, targetY + dist * Math.sin(elev), targetZ + dist * Math.cos(elev));
     this.camera.lookAt(0, targetY, targetZ);
     this.camera.updateMatrixWorld(true);
@@ -788,93 +833,8 @@ export class BoardScene {
     this.seaFoamMesh.position.y = -0.58;
     this.outerWorldGroup.add(this.seaFoamMesh);
 
-    // 4 lá sen khổng lồ có gân lá & khuyết tự nhiên ở 4 góc nền + hoa sen 3D hồng-trắng (thay 4 khối trụ phẳng)
-    const lotusPadTex = this.textures.createLotusPadTexture();
-    const padGeo = new THREE.PlaneGeometry(1, 1);
-    padGeo.rotateX(-Math.PI / 2);
-    const padMat = new THREE.MeshStandardMaterial({
-      map: lotusPadTex,
-      transparent: true,
-      alphaTest: 0.08,
-      roughness: 0.62,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    });
-    const cornerPads: Array<[number, number, number, number]> = [
-      [-15.8, -8.5, 9.6, 0.35],
-      [15.8, -8.5, 9.6, 2.7],
-      [-15.8, 8.6, 9.4, -0.55],
-      [15.8, 8.6, 9.4, 3.65],
-      [-11.8, -4.6, 3.1, 1.4],
-      [11.8, -4.6, 3.0, 2.2],
-      [-11.6, 4.9, 3.1, -1.1],
-      [11.6, 4.9, 3.0, 0.6],
-    ];
-    for (const [px, pz, sz, rot] of cornerPads) {
-      const pad = new THREE.Mesh(padGeo, padMat);
-      pad.position.set(px, -0.56, pz);
-      pad.rotation.y = rot;
-      pad.scale.set(sz, 1, sz * 0.86);
-      this.outerWorldGroup.add(pad);
-    }
-
-    // Các bông hoa sen hồng–trắng 3D xếp lớp quanh 4 góc
-    const petalGeo = new THREE.SphereGeometry(0.28, 8, 6);
-    petalGeo.scale(0.65, 1.25, 0.35);
-    const outerPetalMat = new THREE.MeshStandardMaterial({ color: '#fbcfe8', roughness: 0.48 });
-    const innerPetalMat = new THREE.MeshStandardMaterial({ color: '#f472b6', roughness: 0.45 });
-    const coreGeo = new THREE.SphereGeometry(0.18, 8, 6);
-    const coreMat = new THREE.MeshStandardMaterial({ color: '#fde047', emissive: '#f59e0b', emissiveIntensity: 0.25, roughness: 0.5 });
-
-    const flowerCoords: Array<[number, number, number]> = [
-      [-11.1, -5.2, 1.15],
-      [11.1, -5.3, 1.1],
-      [-11.4, 5.5, 1.2],
-      [11.4, 5.4, 1.18],
-      [-12.9, -2.5, 0.85],
-      [12.9, -2.4, 0.85],
-    ];
-    for (const [fx, fz, sc] of flowerCoords) {
-      const flower = new THREE.Group();
-      flower.position.set(fx, -0.45, fz);
-      flower.scale.setScalar(sc);
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2;
-        const p = new THREE.Mesh(petalGeo, outerPetalMat);
-        p.position.set(Math.cos(a) * 0.36, 0.02, Math.sin(a) * 0.36);
-        p.rotation.set(Math.sin(a) * 0.95, -a + Math.PI / 2, -Math.cos(a) * 0.95);
-        flower.add(p);
-      }
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + 0.25;
-        const p = new THREE.Mesh(petalGeo, innerPetalMat);
-        p.position.set(Math.cos(a) * 0.2, 0.14, Math.sin(a) * 0.2);
-        p.scale.setScalar(0.82);
-        p.rotation.set(Math.sin(a) * 0.55, -a + Math.PI / 2, -Math.cos(a) * 0.55);
-        flower.add(p);
-      }
-      const core = new THREE.Mesh(coreGeo, coreMat);
-      core.position.y = 0.14;
-      flower.add(core);
-      this.outerWorldGroup.add(flower);
-    }
-
-    this.sharedGeos.push(oceanGeo, foamGeo, padGeo, petalGeo, coreGeo);
-    this.sharedMats.push(oceanMat, foamMat, padMat, outerPetalMat, innerPetalMat, coreMat);
-  }
-
-  private buildCornerLotusPads(): void {
-    const items: Array<{ x: number; y: number; z: number; rotY?: number; scale?: number }> = [
-      { x: -11.4, y: -0.58, z: -4.2, rotY: 0.4, scale: 1.55 },
-      { x: -12.6, y: -0.58, z: -3.1, rotY: 1.6, scale: 1.15 },
-      { x: 11.4, y: -0.58, z: -4.4, rotY: 2.1, scale: 1.5 },
-      { x: 12.5, y: -0.58, z: -3.0, rotY: 0.8, scale: 1.1 },
-      { x: -11.8, y: -0.58, z: 4.8, rotY: 1.2, scale: 1.6 },
-      { x: -10.5, y: -0.58, z: 6.1, rotY: 2.8, scale: 1.2 },
-      { x: 11.8, y: -0.58, z: 4.8, rotY: 0.2, scale: 1.55 },
-      { x: 10.6, y: -0.58, z: 6.2, rotY: 1.9, scale: 1.2 },
-    ];
-    this.placeInstanced(this.outerWorldGroup, 'lilyLarge', items);
+    this.sharedGeos.push(oceanGeo, foamGeo);
+    this.sharedMats.push(oceanMat, foamMat);
   }
 
   private buildJailCageAndSirens(): void {
@@ -1247,9 +1207,14 @@ export class BoardScene {
 
     if (this.disposed) return;
     this.assetsReady = true;
-    this.buildCornerLotusPads();
     this.buildCenterCity();
     this.buildSpecialCornerLandmarks();
+    void this.zoo.loadAll().then(() => {
+      if (!this.disposed) {
+        if (this.ultraLight) this.zoo.resetPose();
+        this.requestRender();
+      }
+    });
     this.buildingGroups.clear();
     this.buildingLayer.clear();
     if (this.lastState) {
@@ -1779,6 +1744,7 @@ export class BoardScene {
   }
 
   private clearDynamicMatchResources(): void {
+    this.stopVictoryCelebration();
     this.tokenLayer.clear();
     for (const tv of this.tokens.values()) {
       if (tv.anim?.resolve) tv.anim.resolve();
@@ -2112,77 +2078,108 @@ export class BoardScene {
   }
 
   private startAmbientLoop(): void {
-    this.stopAmbientLoop();
     if (this.ultraLight || this.paused || this.disposed || document.hidden) return;
-    this.ambientTimerId = window.setInterval(() => {
-      if (this.ultraLight || this.paused || this.disposed || document.hidden || this.contextLost || this.rafId !== null) return;
-      if (performance.now() - this.lastRenderEndMs < 130) return;
-      this.ambientClock += 0.16;
-
-      // Nhấp nhô nhẹ viền bọt biển
-      if (this.seaFoamMesh) {
-        const s = 1 + Math.sin(this.ambientClock * 1.4) * 0.015;
-        this.seaFoamMesh.scale.set(s, 1, s);
-      }
-
-      // Đèn góc XUẤT PHÁT chạy vàng nhẹ
-      const stIdx = Math.floor(this.ambientClock * 2.2) % Math.max(1, this.startLeds.length);
-      for (let i = 0; i < this.startLeds.length; i++) {
-        this.startLeds[i].emissiveIntensity = i === stIdx ? 1.8 : 0.32;
-      }
-
-      // Đèn cảnh báo NHÀ TÙ nhấp nháy nhẹ xanh-đỏ thường trực
-      if (this.jailSlamStart === null) {
-        const fl = Math.floor(this.ambientClock * 1.5) % 2 === 0;
-        if (this.jailSirenRed) this.jailSirenRed.emissiveIntensity = fl ? 1.15 : 0.18;
-        if (this.jailSirenBlue) this.jailSirenBlue.emissiveIntensity = fl ? 0.18 : 1.15;
-      }
-
-      // Đèn lồng LỄ HỘI bập bềnh ấm áp + 2 vòng hào quang sàn + sao lấp lánh xoay quanh ô 16
-      for (let i = 0; i < this.festivalLanterns.length; i++) {
-        const lan = this.festivalLanterns[i];
-        lan.position.y = SURFACE_Y + 1.2 + (i % 2) * 0.22 + Math.sin(this.ambientClock * 2.5 + i * 0.8) * 0.08;
-      }
-      if (this.festivalCornerRings.length >= 2) {
-        const cp = 0.5 + 0.5 * Math.sin(this.ambientClock * 3.2);
-        this.festivalCornerRings[0].scale.setScalar(0.95 + cp * 0.14);
-        this.festivalCornerRings[1].scale.setScalar(0.97 + (1 - cp) * 0.16);
-      }
-      if (this.festivalCornerStars && this.festivalCornerStars.visible) {
-        this.festivalCornerStars.rotation.y += 0.16;
-      }
-
-      // Đèn đường băng SÂN BAY chạy nối đuôi nhau + đài kiểm soát chớp tín hiệu
-      if (this.airportPulseStart === null) {
-        const apIdx = Math.floor(this.ambientClock * 3.2) % Math.max(1, this.runwayLights.length);
-        for (let i = 0; i < this.runwayLights.length; i++) {
-          this.runwayLights[i].emissiveIntensity = i === apIdx ? 1.9 : 0.25;
-        }
-      }
-      if (this.airportTowerBeacon) {
-        this.airportTowerBeacon.emissiveIntensity = Math.sin(this.ambientClock * 3.6) > 0 ? 1.9 : 0.25;
-      }
-
-      // Hiệu ứng Lễ Hội (x2) lấp lánh quanh nhà
-      const pulse = 0.5 + 0.5 * Math.sin(this.ambientClock * 3.4);
-      this.festivalInnerMat.opacity = 0.62 + pulse * 0.34;
-      this.festivalOuterMat.opacity = 0.38 + (1 - pulse) * 0.4;
-      for (const fv of this.festivalVisuals.values()) {
-        if (!fv.group.visible) continue;
-        fv.innerRing.scale.setScalar(0.95 + pulse * 0.12);
-        fv.outerRing.scale.setScalar(0.96 + (1 - pulse) * 0.14);
-        fv.starsGroup.rotation.y += 0.18;
-        fv.badge.position.y = fv.baseBadgeY + Math.sin(this.ambientClock * 3.0) * 0.07;
-      }
-
-      this.requestRender();
-    }, 150);
+    this.requestRender();
   }
 
   private stopAmbientLoop(): void {
-    if (this.ambientTimerId !== null) {
-      window.clearInterval(this.ambientTimerId);
-      this.ambientTimerId = null;
+    // Đã hợp nhất vào 1 vòng RAF duy nhất trong tick()
+  }
+
+  private updateAmbientVisuals(nowMs: number): void {
+    if (nowMs - this.lastAmbientTickMs < 40) return;
+    const dt = this.lastAmbientTickMs > 0 ? Math.min(0.15, (nowMs - this.lastAmbientTickMs) / 1000) : 0.04;
+    this.lastAmbientTickMs = nowMs;
+    this.ambientClock += dt * 1.1;
+
+    // 1 vòng duy nhất cập nhật toàn bộ chuyển động Sở Thú 3D ngoại vi
+    this.zoo.update(nowMs / 1000);
+
+    // Nhấp nhô nhẹ viền bọt biển
+    if (this.seaFoamMesh) {
+      const s = 1 + Math.sin(this.ambientClock * 1.4) * 0.015;
+      this.seaFoamMesh.scale.set(s, 1, s);
+    }
+
+    // Đèn góc XUẤT PHÁT chạy vàng nhẹ
+    const stIdx = Math.floor(this.ambientClock * 2.2) % Math.max(1, this.startLeds.length);
+    for (let i = 0; i < this.startLeds.length; i++) {
+      this.startLeds[i].emissiveIntensity = i === stIdx ? 1.8 : 0.32;
+    }
+
+    // Đèn cảnh báo NHÀ TÙ nhấp nháy nhẹ xanh-đỏ thường trực
+    if (this.jailSlamStart === null) {
+      const fl = Math.floor(this.ambientClock * 1.5) % 2 === 0;
+      if (this.jailSirenRed) this.jailSirenRed.emissiveIntensity = fl ? 1.15 : 0.18;
+      if (this.jailSirenBlue) this.jailSirenBlue.emissiveIntensity = fl ? 0.18 : 1.15;
+    }
+
+    // Đèn lồng LỄ HỘI bập bềnh ấm áp + 2 vòng hào quang sàn + sao lấp lánh xoay quanh ô 16
+    for (let i = 0; i < this.festivalLanterns.length; i++) {
+      const lan = this.festivalLanterns[i];
+      lan.position.y = SURFACE_Y + 1.2 + (i % 2) * 0.22 + Math.sin(this.ambientClock * 2.5 + i * 0.8) * 0.08;
+    }
+    if (this.festivalCornerRings.length >= 2) {
+      const cp = 0.5 + 0.5 * Math.sin(this.ambientClock * 3.2);
+      this.festivalCornerRings[0].scale.setScalar(0.95 + cp * 0.14);
+      this.festivalCornerRings[1].scale.setScalar(0.97 + (1 - cp) * 0.16);
+    }
+    if (this.festivalCornerStars && this.festivalCornerStars.visible) {
+      this.festivalCornerStars.rotation.y += dt * 1.1;
+    }
+
+    // Đèn đường băng SÂN BAY chạy nối đuôi nhau + đài kiểm soát chớp tín hiệu
+    if (this.airportPulseStart === null) {
+      const apIdx = Math.floor(this.ambientClock * 3.2) % Math.max(1, this.runwayLights.length);
+      for (let i = 0; i < this.runwayLights.length; i++) {
+        this.runwayLights[i].emissiveIntensity = i === apIdx ? 1.9 : 0.25;
+      }
+    }
+    if (this.airportTowerBeacon) {
+      this.airportTowerBeacon.emissiveIntensity = Math.sin(this.ambientClock * 3.6) > 0 ? 1.9 : 0.25;
+    }
+
+    // Hiệu ứng Lễ Hội (x2) lấp lánh quanh nhà
+    const pulse = 0.5 + 0.5 * Math.sin(this.ambientClock * 3.4);
+    this.festivalInnerMat.opacity = 0.62 + pulse * 0.34;
+    this.festivalOuterMat.opacity = 0.38 + (1 - pulse) * 0.4;
+    for (const fv of this.festivalVisuals.values()) {
+      if (!fv.group.visible) continue;
+      fv.innerRing.scale.setScalar(0.95 + pulse * 0.12);
+      fv.outerRing.scale.setScalar(0.96 + (1 - pulse) * 0.14);
+      fv.starsGroup.rotation.y += dt * 1.2;
+      fv.badge.position.y = fv.baseBadgeY + Math.sin(this.ambientClock * 3.0) * 0.07;
+    }
+  }
+
+  startVictoryCelebration(winnerId: string | null): void {
+    this.victoryWinnerId = winnerId;
+    this.victoryStartMs = performance.now();
+    this.lastVictoryBurstMs = 0;
+    if (winnerId) {
+      const tv = this.tokens.get(winnerId);
+      if (tv) {
+        this.victoryStageGroup.position.set(tv.group.position.x, SURFACE_Y, tv.group.position.z);
+        this.victoryStageGroup.visible = true;
+        this.victoryRingMat.color.set(tv.color);
+      }
+    } else {
+      this.victoryStageGroup.visible = false;
+    }
+    this.requestRender();
+  }
+
+  stopVictoryCelebration(): void {
+    const prevId = this.victoryWinnerId;
+    this.victoryWinnerId = null;
+    this.victoryStageGroup.visible = false;
+    if (prevId) {
+      const tv = this.tokens.get(prevId);
+      if (tv && !tv.anim) {
+        tv.bodyHolder.position.set(0, 0.022, 0);
+        tv.bodyHolder.rotation.set(0, 0, 0);
+        tv.bodyHolder.scale.setScalar(1);
+      }
     }
   }
 
@@ -2388,11 +2385,11 @@ export class BoardScene {
         for (let k = 1; k <= cwSteps; k++) {
           path.push((from + k) % BOARD_SIZE);
         }
-        const dur = Math.round((this.ultraLight ? 360 + cwSteps * 14 : 850 + cwSteps * 52) * speedFactor);
+        const dur = Math.round(((this.ultraLight ? 360 + cwSteps * 14 : 850 + cwSteps * 52) / PET_SPEED_MULTIPLIER) * speedFactor);
         tv.targetCell = to;
         tv.anim = { mode: 'fly', path, startTime: performance.now(), stepMs: dur, totalMs: dur, lastStepIdx: -1, lastTrailAt: 0, fromPos, toPos, onStep, resolve };
       } else if (mode === 'jump') {
-        const dur = Math.round((this.ultraLight ? 260 : 540) * speedFactor);
+        const dur = Math.round(((this.ultraLight ? 260 : 540) / PET_SPEED_MULTIPLIER) * speedFactor);
         tv.targetCell = to;
         tv.anim = { mode: 'jump', path: [from, to], startTime: performance.now(), stepMs: dur, totalMs: dur, lastStepIdx: -1, lastTrailAt: 0, fromPos, toPos, resolve };
       } else {
@@ -2404,7 +2401,7 @@ export class BoardScene {
           path.push((((from + k * dir) % BOARD_SIZE) + BOARD_SIZE) % BOARD_SIZE);
         }
         if (path[path.length - 1] !== to) path[path.length - 1] = to;
-        const stepMs = Math.round((this.ultraLight ? 180 : 400) * speedFactor);
+        const stepMs = Math.round((this.ultraLight ? STEP_DURATION_ULTRA_MS : STEP_DURATION_MS) * speedFactor);
         tv.targetCell = to;
         tv.anim = { mode: 'walk', path, startTime: performance.now(), stepMs, totalMs: Math.max(1, path.length - 1) * stepMs, lastStepIdx: -1, lastTrailAt: 0, fromPos, toPos, onStep, resolve };
       }
@@ -2477,6 +2474,7 @@ export class BoardScene {
     }
     if (on) {
       this.stopAmbientLoop();
+      this.zoo.resetPose();
       this.turnFocusAnim = null;
       this.particles.clear();
     } else {
@@ -2506,6 +2504,29 @@ export class BoardScene {
 
     let animating = false;
     let shadowDirty = false;
+
+    const hasActiveGameplayAnim = Boolean(
+      this.diceAnim ||
+      this.diceFadeStart !== null ||
+      this.jailSlamStart !== null ||
+      this.airportPulseStart !== null ||
+      this.festivalLaunchAnim ||
+      this.turnFocusAnim ||
+      this.victoryWinnerId !== null ||
+      this.popAnims.length > 0 ||
+      this.tileShakeAnims.length > 0 ||
+      Array.from(this.tokens.values()).some((tv) => tv.anim !== null),
+    );
+
+    // Khi chỉ chạy Sở Thú & đèn nền (không có gameplay anim), giới hạn ~30fps để nhẹ CPU/GPU
+    if (!this.ultraLight && !hasActiveGameplayAnim && now - this.lastRenderEndMs < 32) {
+      this.rafId = requestAnimationFrame(this.tick);
+      return;
+    }
+
+    if (!this.ultraLight && !document.hidden) {
+      this.updateAmbientVisuals(now);
+    }
 
     if (this.diceAnim) {
       const d = this.diceAnim;
@@ -2775,6 +2796,31 @@ export class BoardScene {
       }
     }
 
+    if (this.victoryWinnerId) {
+      const vt = (now - this.victoryStartMs) / 1000;
+      const tv = this.tokens.get(this.victoryWinnerId);
+      animating = true;
+      if (tv && !tv.bankrupt) {
+        this.victoryStageGroup.position.set(tv.group.position.x, SURFACE_Y, tv.group.position.z);
+        this.victoryStageGroup.visible = true;
+        const pulse = 1 + Math.sin(vt * 6.5) * 0.14;
+        this.victoryStageGroup.scale.set(pulse, 1, pulse);
+        this.victoryBeamMat.opacity = 0.2 + Math.abs(Math.sin(vt * 4.5)) * 0.18;
+
+        const hop = Math.abs(Math.sin(vt * 6.5)) * 0.62;
+        tv.bodyHolder.position.y = 0.022 + hop;
+        tv.bodyHolder.rotation.y = vt * 4.4;
+        const sy = 0.92 + hop * 0.24;
+        tv.bodyHolder.scale.set(1 / Math.sqrt(sy), sy, 1 / Math.sqrt(sy));
+        shadowDirty = true;
+
+        if (!this.ultraLight && now - this.lastVictoryBurstMs > 900) {
+          this.lastVictoryBurstMs = now;
+          this.particles.emitFireworksBurst(tv.group.position.x, SURFACE_Y + 0.4, tv.group.position.z);
+        }
+      }
+    }
+
     if (this.particles.update(now)) animating = true;
 
     if (shadowDirty && !this.ultraLight) {
@@ -2821,7 +2867,8 @@ export class BoardScene {
       this.lastTickFrameMs = 0;
     }
 
-    if (animating) this.requestRender();
+    const keepAlive = animating || (!this.ultraLight && !document.hidden);
+    if (keepAlive) this.requestRender();
   };
 
   /** Nội suy Catmull-Rom 2D theo chiều kim đồng hồ quanh 32 ô (Zero GC) */
@@ -3139,6 +3186,7 @@ export class BoardScene {
     }
     for (const geo of geoSet) geo.dispose();
 
+    this.zoo.dispose();
     this.textures.disposeAll();
     this.renderer.dispose();
     el.remove();

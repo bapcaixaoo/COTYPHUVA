@@ -98,6 +98,8 @@ export class BgmManager {
   private initialSeekDone = false;
   private loadTimer: number | null = null;
   private monitorTimer: number | null = null;
+  private duckTimer: number | null = null;
+  private duckFactor = 1;
   private queue: number[];
   private queuePos = 0;
   private lastPlayedIdx: number;
@@ -212,16 +214,35 @@ export class BgmManager {
     }
   }
 
-  setVolume(vol: number): void {
-    this.volume = Math.max(0, Math.min(100, Math.round(vol)));
+  private applyEffectiveVolume(): void {
     if (!this.player || !this.ready) return;
+    const eff = Math.max(0, Math.min(100, Math.round(this.volume * this.duckFactor)));
     try {
-      this.player.setVolume(this.volume);
-      if (this.volume === 0) this.player.mute();
+      this.player.setVolume(eff);
+      if (eff === 0) this.player.mute();
       else this.player.unMute();
     } catch {
       // an toàn khi bị chặn
     }
+  }
+
+  setVolume(vol: number): void {
+    this.volume = Math.max(0, Math.min(100, Math.round(vol)));
+    this.applyEffectiveVolume();
+  }
+
+  duckVolume(factor = 0.25, durationMs = 3400): void {
+    if (this.duckTimer !== null) {
+      window.clearTimeout(this.duckTimer);
+      this.duckTimer = null;
+    }
+    this.duckFactor = Math.max(0.05, Math.min(1, factor));
+    this.applyEffectiveVolume();
+    this.duckTimer = window.setTimeout(() => {
+      this.duckTimer = null;
+      this.duckFactor = 1;
+      this.applyEffectiveVolume();
+    }, durationMs);
   }
 
   private ensureLoaded(): void {
@@ -372,6 +393,11 @@ export class BgmManager {
   dispose(): void {
     this.clearLoadTimer();
     this.stopMonitor();
+    if (this.duckTimer !== null) {
+      window.clearTimeout(this.duckTimer);
+      this.duckTimer = null;
+    }
+    this.duckFactor = 1;
     try {
       this.player?.destroy();
     } catch {

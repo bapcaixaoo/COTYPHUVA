@@ -6,12 +6,22 @@ import {
   resolveAllowedColor,
   type DeckKind,
   type TokenKey,
+  type WinKind,
 } from '../../shared/types';
 
 export type DrawerTab = null | 'chat' | 'log' | 'props';
-export type PopoverKind = null | 'audio' | 'settings' | 'fairLobby';
-export type ModalKind = null | 'fair' | 'gameover' | 'help' | 'wardrobe';
+export type PopoverKind = null | 'audio' | 'settings';
+export type ModalKind = null | 'gameover' | 'help' | 'wardrobe';
 export type GraphicsMode = 'auto' | 'high' | 'ultra';
+
+export interface VictoryBanner {
+  winnerName: string;
+  winnerColor: string;
+  winnerToken: TokenKey;
+  winKind: WinKind;
+  titleBadge: string;
+  reason: string;
+}
 
 export interface ToastItem {
   id: number;
@@ -94,6 +104,7 @@ export interface AppState {
   cardBanner: CardBanner | null;
   turnBanner: TurnBanner | null;
   cornerBanner: CornerBanner | null;
+  victoryBanner: VictoryBanner | null;
   copiedLinkAt: number;
   isAnimating: boolean;
   actionBusy: boolean;
@@ -105,7 +116,6 @@ export interface AppState {
   prefName: string;
   prefToken: TokenKey;
   prefColor: string;
-  prefSeed: string;
   expandLobby4: boolean;
   gameOverOpenedFor: number | null;
 }
@@ -113,7 +123,6 @@ export interface AppState {
 const LS_NAME = 'ctp_name';
 const LS_TOKEN = 'ctp_token';
 const LS_COLOR = 'ctp_color';
-const LS_SEED = 'ctp_seed';
 const LS_ULTRA = 'ctp_ultra_light';
 const LS_GFX = 'ctp_graphics_mode';
 const LS_SFX_ON = 'ctp_sfx_on';
@@ -241,6 +250,7 @@ const state: AppState = {
   cardBanner: null,
   turnBanner: null,
   cornerBanner: null,
+  victoryBanner: null,
   copiedLinkAt: 0,
   isAnimating: false,
   actionBusy: false,
@@ -252,7 +262,6 @@ const state: AppState = {
   prefName: safeGet(localStorage, LS_NAME) ?? '',
   prefToken: savedToken && VALID_TOKENS.includes(savedToken) ? savedToken : 'fox',
   prefColor: savedColor ?? PLAYER_COLOR_CATALOG[0].hex,
-  prefSeed: safeGet(localStorage, LS_SEED) ?? '',
   expandLobby4: false,
   gameOverOpenedFor: null,
 };
@@ -278,7 +287,7 @@ export const store = {
     for (const fn of listeners) fn(kind);
   },
 
-  savePrefs(patch: { name?: string; token?: TokenKey; color?: string; seed?: string }): void {
+  savePrefs(patch: { name?: string; token?: TokenKey; color?: string }): void {
     if (patch.name !== undefined) {
       state.prefName = patch.name.slice(0, 20);
       safeSet(localStorage, LS_NAME, state.prefName);
@@ -293,10 +302,6 @@ export const store = {
         state.prefColor = resolved;
         safeSet(localStorage, LS_COLOR, resolved);
       }
-    }
-    if (patch.seed !== undefined) {
-      state.prefSeed = patch.seed.slice(0, 32);
-      safeSet(localStorage, LS_SEED, state.prefSeed);
     }
   },
 
@@ -501,6 +506,19 @@ export const store = {
       state.cornerBanner = null;
       this.emit('banner');
     }, ms);
+  },
+
+  showVictoryBanner(banner: VictoryBanner): void {
+    state.victoryBanner = banner;
+    state.turnBanner = null;
+    state.cornerBanner = null;
+    this.emit('banner');
+  },
+
+  clearVictoryBanner(): void {
+    if (!state.victoryBanner) return;
+    state.victoryBanner = null;
+    this.emit('banner');
   },
 
   pushChat(msg: ChatMessage): void {

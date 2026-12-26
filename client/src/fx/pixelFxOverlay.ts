@@ -125,6 +125,7 @@ export class PixelFxOverlay {
 
   private ambientActive = false;
   private ambientTimerId: number | null = null;
+  private victoryTimers: number[] = [];
   private seedSeq = 1;
 
   constructor(
@@ -174,8 +175,8 @@ export class PixelFxOverlay {
     }
   }
 
-  private resize = (): void => {
-    const w = Math.max(320, window.innerWidth);
+  public resize = (): void => {
+    const w = Math.max(240, window.innerWidth);
     const h = Math.max(240, window.innerHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     this.canvas.width = Math.round(w * dpr);
@@ -479,6 +480,128 @@ export class PixelFxOverlay {
     });
   }
 
+  /** Combo pháo hoa + hoa giấy + hào quang ăn mừng chiến thắng (chạy gọn mượt cả ở Chế độ Siêu nhẹ) */
+  playVictoryCelebration(winnerId: string | null): void {
+    this.stopVictoryCelebration();
+    if (this.disposed || document.hidden || this.paused) return;
+    const ultra = store.state.ultraLight;
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const scaleK = Math.max(0.72, Math.min(1.35, Math.min(W / 1280, H / 720) * 1.15));
+
+    const later = (ms: number, fn: () => void) => {
+      const id = window.setTimeout(() => {
+        if (!this.disposed && !document.hidden && !this.paused) fn();
+      }, ms);
+      this.victoryTimers.push(id);
+    };
+
+    // Wave 0: Confetti + Achievement / Sunburst around center banner
+    this.spawn('ui/confetti', {
+      anchor: { kind: 'screen', x: W * 0.5, y: H * 0.62 },
+      scale: 1.55 * scaleK,
+      speed: 1.15,
+      maxDuration: 2.8,
+      decorative: false,
+    });
+    if (ultra) {
+      // Giữ giới hạn hạt hợp lý cho máy yếu nhưng vẫn rực rỡ cảm xúc
+      this.spawn('explosions/firework-burst', {
+        anchor: { kind: 'screen', x: W * 0.25, y: H * 0.28 },
+        scale: 1.05 * scaleK,
+        speed: 1.25,
+        maxDuration: 2.2,
+        decorative: false,
+      });
+      later(420, () => {
+        this.spawn('explosions/firework-burst', {
+          anchor: { kind: 'screen', x: W * 0.75, y: H * 0.28 },
+          scale: 1.05 * scaleK,
+          speed: 1.25,
+          maxDuration: 2.2,
+          palette: ['#0c2a3a', '#0369a1', '#0ea5e9', '#38bdf8', '#7dd3fc', '#e0f2fe', '#ffffff'],
+          decorative: false,
+        });
+      });
+      later(950, () => {
+        this.spawn('ui/achievement', {
+          anchor: { kind: 'screen', x: W * 0.5, y: H * 0.36 },
+          scale: 1.25 * scaleK,
+          speed: 1.1,
+          maxDuration: 2.0,
+          decorative: false,
+        });
+      });
+      return;
+    }
+
+    this.spawn('holy/sunburst', {
+      anchor: { kind: 'screen', x: W * 0.5, y: H * 0.36 },
+      scale: 1.65 * scaleK,
+      speed: 1.1,
+      maxDuration: 2.5,
+      alpha: 0.78,
+      decorative: false,
+    });
+    this.spawn('explosions/firework-rocket', {
+      anchor: { kind: 'screen', x: W * 0.18, y: H * 0.85 },
+      scale: 1.15 * scaleK,
+      speed: 1.25,
+      maxDuration: 2.5,
+      decorative: false,
+    });
+    later(240, () => {
+      this.spawn('explosions/firework-rocket', {
+        anchor: { kind: 'screen', x: W * 0.82, y: H * 0.85 },
+        scale: 1.15 * scaleK,
+        speed: 1.25,
+        maxDuration: 2.5,
+        palette: ['#3d0a33', '#701560', '#be185d', '#ec4899', '#f9a8d4', '#fce7f3', '#ffffff'],
+        decorative: false,
+      });
+    });
+    later(550, () => {
+      this.spawn('ui/achievement', {
+        anchor: winnerId ? { kind: 'player', playerId: winnerId, offsetY: -22 } : { kind: 'screen', x: W * 0.5, y: H * 0.44 },
+        scale: 1.2 * scaleK,
+        speed: 1.15,
+        maxDuration: 2.1,
+        decorative: false,
+      });
+    });
+    later(780, () => {
+      this.spawn('explosions/firework-burst', {
+        anchor: { kind: 'screen', x: W * 0.32, y: H * 0.24 },
+        scale: 1.1 * scaleK,
+        speed: 1.2,
+        maxDuration: 2.1,
+        decorative: false,
+      });
+      this.spawn('explosions/firework-burst', {
+        anchor: { kind: 'screen', x: W * 0.68, y: H * 0.22 },
+        scale: 1.1 * scaleK,
+        speed: 1.2,
+        maxDuration: 2.1,
+        palette: ['#042f2e', '#0f766e', '#14b8a6', '#2dd4bf', '#99f6e4', '#ccfbf1', '#ffffff'],
+        decorative: false,
+      });
+    });
+    later(1450, () => {
+      this.spawn('ui/confetti', {
+        anchor: { kind: 'screen', x: W * 0.5, y: H * 0.58 },
+        scale: 1.35 * scaleK,
+        speed: 1.2,
+        maxDuration: 1.9,
+        decorative: false,
+      });
+    });
+  }
+
+  stopVictoryCelebration(): void {
+    for (const id of this.victoryTimers) window.clearTimeout(id);
+    this.victoryTimers.length = 0;
+  }
+
   private startLoop(): void {
     if (this.rafId !== null || this.disposed || document.hidden || this.paused) return;
     this.lastTickMs = performance.now();
@@ -550,6 +673,7 @@ export class PixelFxOverlay {
 
   dispose(): void {
     this.disposed = true;
+    this.stopVictoryCelebration();
     window.removeEventListener('resize', this.resize);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (this.rafId !== null) {

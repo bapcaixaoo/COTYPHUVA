@@ -7,7 +7,6 @@ function createManager() {
     onState: () => {},
     onEvents: () => {},
     onChat: () => {},
-    onReveal: () => {},
     onRoomClosed: (roomId, reason) => {
       closed.push({ roomId, reason });
     },

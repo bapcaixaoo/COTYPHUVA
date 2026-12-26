@@ -23,24 +23,26 @@ import {
   timeoutAction,
   winProgress,
 } from '../shared/engine';
+import crypto from 'node:crypto';
 import { DEFAULT_OPTIONS, PLAYER_COLORS, TOKENS, type Action, type GameState, type Rng } from '../shared/types';
-import { FairRng, newServerSeed } from '../server/fairRng';
 
 function mkGame(n = 2, opts = {}) {
-  const rng = new FairRng(newServerSeed(), 'test');
+  const rng: Rng = {
+    nextInts: (ranges) => ranges.map((r) => crypto.randomInt(Math.max(1, r))),
+  };
   const players = Array.from({ length: n }, (_, i) => ({
     id: 'p' + i,
     name: 'Người chơi ' + (i + 1),
     color: PLAYER_COLORS[i],
     token: TOKENS[i],
   }));
-  const { state } = createGame(players, { ...DEFAULT_OPTIONS, ...opts }, rng, { commit: rng.commit, clientSeed: 'test' });
+  const { state } = createGame(players, { ...DEFAULT_OPTIONS, ...opts }, rng);
   return { state, rng };
 }
 
 function fixedRng(seq: number[][]): Rng {
   let k = 0;
-  return { draw: (_p, ranges) => (seq[k++] ?? ranges.map(() => 0)) };
+  return { nextInts: (ranges) => (seq[k++] ?? ranges.map(() => 0)) };
 }
 
 function invariants(s: GameState) {

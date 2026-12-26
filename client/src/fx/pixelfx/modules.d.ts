@@ -59,4 +59,5 @@ declare module '*/effects/arcane/star-fall.js' { export const meta: import('./ty
 declare module '*/effects/shadow/dark-explosion.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
 declare module '*/effects/ui/confetti.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
 declare module '*/effects/ui/coin-collect.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
+declare module '*/effects/ui/achievement.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
 declare module '*/effects/transitions/star-iris.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }

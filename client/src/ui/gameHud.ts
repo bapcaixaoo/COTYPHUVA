@@ -52,7 +52,8 @@ export interface GameHudDeps {
   net: NetClient;
   sound: SoundManager;
   onSetGraphicsMode: (mode: GraphicsMode) => void;
-  onOpenFair: () => void;
+  onToggleFullscreen: () => void;
+  isFullscreen: () => boolean;
   onOpenHelp: () => void;
   onOpenGameOver: () => void;
 }
@@ -107,6 +108,7 @@ export class GameHudView {
       ${this.emoteOpen && !isSpec ? this.renderEmotePopover() : ''}
       ${this.renderTurnBanner()}
       ${this.renderCornerBanner()}
+      ${this.renderVictoryBanner()}
       ${this.renderFlipCard()}
       ${this.renderActionDock(snap, game, cur, me, isSpec)}
     `;
@@ -216,10 +218,7 @@ export class GameHudView {
             <button type="button" class="btn btn-sm ${copied ? 'btn-copied' : 'btn-soft'}" data-act="copy-room">
               ${copied ? 'Đã chép link!' : `Copy link (${esc(snap.roomId)})`}
             </button>
-            <div class="row" style="gap:6px;">
-              <button type="button" class="btn btn-sm btn-soft grow" data-act="fair">Fair [F]</button>
-              <button type="button" class="btn btn-sm btn-soft grow" data-act="help">Luật chơi</button>
-            </div>
+            <button type="button" class="btn btn-sm btn-soft" data-act="help">Luật chơi</button>
             ${
               snap.status === 'finished'
                 ? `<button type="button" class="btn btn-sm btn-primary" data-act="open-gameover">Bảng Vinh Danh</button>`
@@ -230,8 +229,12 @@ export class GameHudView {
           </div>`
         : '';
 
+    const isFs = this.deps.isFullscreen();
     return `
       <div class="hud-rail-left">
+        <button class="btn-icon rail-btn ${isFs ? 'active' : ''}" data-act="toggle-fullscreen" title="Bật/tắt toàn màn hình">
+          ${isFs ? '✕ Thoát full' : '⛶ Toàn màn'}
+        </button>
         <button class="btn-icon rail-btn ${s.sfxEnabled ? '' : 'muted-off'}" data-act="toggle-sfx" title="Bật/tắt nhanh SFX [M]">
           ${s.sfxEnabled ? 'SFX' : 'SFX tắt'}
         </button>
@@ -612,6 +615,26 @@ export class GameHudView {
     `;
   }
 
+  private renderVictoryBanner(): string {
+    const vb = store.state.victoryBanner;
+    if (!vb) return '';
+    return `
+      <div class="victory-climax-banner" style="--vcolor:${esc(vb.winnerColor)};">
+        <div class="vcb-kicker">CHIẾN THẮNG!</div>
+        <div class="vcb-main">
+          <div class="vcb-avatar" style="border-color:${esc(vb.winnerColor)};">
+            ${animalAvatarSvg(vb.winnerToken, 48)}
+          </div>
+          <div class="vcb-text">
+            <div class="vcb-name" style="color:${esc(vb.winnerColor)};">${esc(vb.winnerName)}</div>
+            <div class="vcb-title-badge">${esc(vb.titleBadge)}</div>
+          </div>
+        </div>
+        <div class="vcb-reason">${esc(vb.reason)}</div>
+      </div>
+    `;
+  }
+
   private renderFlipCard(): string {
     const b = store.state.cardBanner;
     if (!b) return '';
@@ -963,7 +986,10 @@ export class GameHudView {
         this.deps.onSetGraphicsMode(btn.dataset.gfxMode as GraphicsMode);
       });
     });
-    q('[data-act="fair"]')?.addEventListener('click', () => this.deps.onOpenFair());
+    q('[data-act="toggle-fullscreen"]')?.addEventListener('click', () => {
+      this.deps.sound.unlock();
+      this.deps.onToggleFullscreen();
+    });
     q('[data-act="help"]')?.addEventListener('click', () => this.deps.onOpenHelp());
     q('[data-act="open-gameover"]')?.addEventListener('click', () => this.deps.onOpenGameOver());
     q('[data-act="toggle-emote"]')?.addEventListener('click', (e) => {

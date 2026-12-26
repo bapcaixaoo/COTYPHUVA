@@ -1,5 +1,3 @@
-import type { FairLogEntry } from './fair';
-
 export type Phase =
   | 'preRoll'
   | 'awaitBuy'
@@ -224,9 +222,8 @@ export interface GameState {
   turnDeadline: number | null;
   /** tổng thời gian của đồng hồ lượt hiện tại (giây) để UI vẽ đúng thanh tiến trình */
   turnDurationSec: number;
-  /** server khoá tạm đồng hồ lượt trong khi client phát hiệu ứng (tối đa 16s) */
+  /** server khoá tạm đồng hồ lượt trong khi client phát hiệu ứng (tối đa 26s) */
   animLockUntil: number | null;
-  fair: { commit: string; clientSeed: string; count: number; recent: FairLogEntry[] };
 }
 
 export type Action =
@@ -295,7 +292,8 @@ export type GameEvent =
   | { type: 'gameOver'; winner: string | null; winKind: WinKind; reason: string };
 
 export interface Rng {
-  draw(purpose: FairLogEntry['purpose'], ranges: number[], label: (values: number[]) => string): number[];
+  /** Trả về mảng số nguyên đồng đều với out[i] ∈ [0, ranges[i]). */
+  nextInts(ranges: number[]): number[];
 }
 
 export interface ActionResult {

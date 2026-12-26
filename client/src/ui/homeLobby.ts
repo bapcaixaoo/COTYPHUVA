@@ -16,6 +16,8 @@ export interface HomeLobbyDeps {
   net: NetClient;
   sound: SoundManager;
   onSetGraphicsMode: (mode: GraphicsMode) => void;
+  onToggleFullscreen: () => void;
+  isFullscreen: () => boolean;
   onOpenHelp: () => void;
   onOpenWardrobe: () => void;
 }
@@ -31,7 +33,6 @@ export class HomeLobbyView {
   private lastMode: 'none' | 'home' | 'lobby' = 'none';
   private busy = false;
   private nameDebounce: number | null = null;
-  private seedDebounce: number | null = null;
   private lastChatDraft = '';
 
   constructor(
@@ -59,8 +60,12 @@ export class HomeLobbyView {
   private renderTopUtils(): string {
     const s = store.state;
     const anyAudioOn = s.bgmEnabled || s.sfxEnabled;
+    const isFs = this.deps.isFullscreen();
     return `
       <div class="top-utils">
+        <button class="btn-icon ${isFs ? 'active' : ''}" data-act="toggle-fullscreen" title="Bật/tắt toàn màn hình">
+          ${isFs ? '✕ Thoát full' : '⛶ Toàn màn'}
+        </button>
         <button class="btn-icon ${s.openPopover === 'audio' ? 'active' : ''} ${anyAudioOn ? '' : 'muted-off'}" data-act="pop-audio" title="Âm thanh (Nhạc nền & SFX)">
           Âm thanh
         </button>
@@ -167,6 +172,10 @@ export class HomeLobbyView {
   }
 
   private bindSharedUtils(): void {
+    this.root.querySelector('[data-act="toggle-fullscreen"]')?.addEventListener('click', () => {
+      this.deps.sound.unlock();
+      this.deps.onToggleFullscreen();
+    });
     this.root.querySelector('[data-act="ultra"]')?.addEventListener('click', () => {
       const next: GraphicsMode = store.state.ultraLight ? 'high' : 'ultra';
       this.deps.onSetGraphicsMode(next);
@@ -237,7 +246,6 @@ export class HomeLobbyView {
       name: s.prefName.trim() || undefined,
       token: s.prefToken,
       color: s.prefColor,
-      clientSeedPart: s.prefSeed.trim() || undefined,
     });
     this.busy = false;
     if (!res.ok) {
@@ -265,7 +273,6 @@ export class HomeLobbyView {
       name: store.state.prefName.trim() || undefined,
       token: store.state.prefToken,
       color: store.state.prefColor,
-      clientSeedPart: store.state.prefSeed.trim() || undefined,
       createIfMissing: false,
     });
     this.busy = false;
@@ -297,11 +304,9 @@ export class HomeLobbyView {
     const focusedData =
       active?.dataset.in === 'myName'
         ? { kind: 'myName' as const, val: active.value, pos: active.selectionStart ?? active.value.length }
-        : active?.dataset.in === 'mySeed'
-          ? { kind: 'mySeed' as const, val: active.value, pos: active.selectionStart ?? active.value.length }
-          : active?.dataset.lobbyChat === '1'
-            ? { kind: 'lobbyChat' as const, val: active.value, pos: active.selectionStart ?? active.value.length }
-            : null;
+        : active?.dataset.lobbyChat === '1'
+          ? { kind: 'lobbyChat' as const, val: active.value, pos: active.selectionStart ?? active.value.length }
+          : null;
     if (focusedData?.kind === 'lobbyChat') this.lastChatDraft = focusedData.val;
 
     const renderSeat = (seat: RoomSnapshot['seats'][number]) => {
@@ -393,27 +398,6 @@ export class HomeLobbyView {
           </div>`
         : '';
 
-    const fairPopover =
-      s.openPopover === 'fairLobby'
-        ? `<div class="lobby-pop" data-popover-box="fairLobby">
-            <div class="popover-head">
-              <strong>Minh bạch (Fair)</strong>
-              <button class="btn-icon-sm" data-pop-close>×</button>
-            </div>
-            <div class="muted" style="font-size:12px;">
-              Mọi lượt xí ngầu đều được khoá bằng HMAC-SHA256 trước khi tung. Hết ván có thể kiểm chứng 100%.
-            </div>
-            ${
-              me
-                ? `<label class="field">
-                    <span>Client Seed (tự lưu)</span>
-                    <input type="text" maxlength="32" data-in="mySeed" value="${esc(focusedData?.kind === 'mySeed' ? focusedData.val : me.clientSeedPart)}" placeholder="Tự động sinh ngẫu nhiên" />
-                  </label>`
-                : ''
-            }
-          </div>`
-        : '';
-
     const chatDrawer =
       s.drawerTab === 'chat'
         ? `<aside class="right-drawer">
@@ -485,12 +469,6 @@ export class HomeLobbyView {
                   Cài đặt
                 </button>
                 ${settingsPopover}
-              </div>
-              <div class="lobby-pop-anchor">
-                <button class="btn-icon ${s.openPopover === 'fairLobby' ? 'active' : ''}" data-act="pop-fair" title="Minh bạch (Provably Fair)">
-                  Fair
-                </button>
-                ${fairPopover}
               </div>
               <button class="btn-icon ${s.drawerTab === 'chat' ? 'active' : ''}" data-act="toggle-chat" title="Trò chuyện [C]">
                 Chat
@@ -568,11 +546,7 @@ export class HomeLobbyView {
 
     if (focusedData) {
       const sel =
-        focusedData.kind === 'myName'
-          ? '[data-in="myName"]'
-          : focusedData.kind === 'mySeed'
-            ? '[data-in="mySeed"]'
-            : '[data-lobby-chat="1"]';
+        focusedData.kind === 'myName' ? '[data-in="myName"]' : '[data-lobby-chat="1"]';
       const el = this.root.querySelector<HTMLInputElement>(sel);
       if (el) {
         el.focus();
@@ -607,10 +581,6 @@ export class HomeLobbyView {
       e.stopPropagation();
       store.togglePopover('settings');
     });
-    q('[data-act="pop-fair"]')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      store.togglePopover('fairLobby');
-    });
     q('[data-pop-close]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       store.closePopover();
@@ -641,27 +611,6 @@ export class HomeLobbyView {
           this.nameDebounce = null;
         }
         commitName();
-      });
-    }
-
-    const seedInput = q<HTMLInputElement>('[data-in="mySeed"]');
-    if (seedInput) {
-      const commitSeed = () => {
-        const val = seedInput.value.trim();
-        store.savePrefs({ seed: val });
-        if (val) void this.deps.net.updatePlayer({ clientSeedPart: val });
-      };
-      seedInput.addEventListener('input', () => {
-        store.savePrefs({ seed: seedInput.value });
-        if (this.seedDebounce !== null) window.clearTimeout(this.seedDebounce);
-        this.seedDebounce = window.setTimeout(commitSeed, 500);
-      });
-      seedInput.addEventListener('blur', () => {
-        if (this.seedDebounce !== null) {
-          window.clearTimeout(this.seedDebounce);
-          this.seedDebounce = null;
-        }
-        commitSeed();
       });
     }
 

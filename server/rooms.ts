@@ -10,7 +10,6 @@ import {
   timeoutAction,
   type NewPlayer,
 } from '../shared/engine';
-import type { FairReveal } from '../shared/fair';
 import {
   EMOTE_KEYS,
   MAX_PLAYERS,
@@ -37,9 +36,13 @@ import {
   type GameEvent,
   type GameOptions,
   type GameState,
+  type Rng,
   type TokenKey,
 } from '../shared/types';
-import { FairRng, newClientSeed, newServerSeed } from './fairRng';
+
+const cryptoRng: Rng = {
+  nextInts: (ranges) => ranges.map((n) => crypto.randomInt(Math.max(1, n))),
+};
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_ID_RE = /^[A-Z0-9_-]{3,16}$/;
@@ -69,8 +72,6 @@ interface RoomInternal {
   seats: SeatInternal[];
   spectators: Set<string>;
   game: GameState | null;
-  rng: FairRng | null;
-  reveal: FairReveal | null;
   chat: ChatMessage[];
   tickTimer: NodeJS.Timeout | null;
   finishedEmptyTimer: NodeJS.Timeout | null;
@@ -90,7 +91,6 @@ export interface RoomManagerCallbacks {
   onState: (roomId: string, snapshot: RoomSnapshot) => void;
   onEvents: (roomId: string, seq: number, events: GameEvent[]) => void;
   onChat: (roomId: string, message: ChatMessage) => void;
-  onReveal: (roomId: string, reveal: FairReveal) => void;
   onRoomClosed?: (roomId: string, reason: string) => void;
 }
 
@@ -112,12 +112,6 @@ function sanitizeName(raw: string | undefined, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
   const cleaned = raw.replace(/[\r\n\t]/g, ' ').trim().slice(0, 20);
   return cleaned || fallback;
-}
-
-function sanitizeSeedPart(raw: string | undefined): string {
-  if (typeof raw !== 'string') return newClientSeed();
-  const cleaned = raw.replace(/[|\r\n\t]/g, '').trim().slice(0, 32);
-  return cleaned || newClientSeed();
 }
 
 function sanitizeOptions(base: GameOptions, patch?: Partial<GameOptions>): GameOptions {
@@ -199,8 +193,6 @@ export class RoomManager {
       seats: [],
       spectators: new Set(),
       game: null,
-      rng: null,
-      reveal: null,
       chat: [],
       tickTimer: null,
       finishedEmptyTimer: null,
@@ -229,7 +221,7 @@ export class RoomManager {
   private addHumanSeat(
     room: RoomInternal,
     socketId: string,
-    opts: { name?: string; token?: TokenKey; color?: string; clientSeedPart?: string },
+    opts: { name?: string; token?: TokenKey; color?: string },
   ): SeatInternal {
     const id = 'p_' + crypto.randomBytes(4).toString('hex');
     const isHost = room.hostId === null;
@@ -242,7 +234,6 @@ export class RoomManager {
       ready: false,
       connected: true,
       isHost,
-      clientSeedPart: sanitizeSeedPart(opts.clientSeedPart),
       socketId,
       sessionToken: crypto.randomBytes(16).toString('hex'),
       disconnectTimer: null,
@@ -271,7 +262,6 @@ export class RoomManager {
       ready: s.ready,
       connected: s.connected,
       isHost: s.id === room.hostId,
-      clientSeedPart: s.clientSeedPart,
     }));
     return {
       roomId: room.roomId,
@@ -280,7 +270,6 @@ export class RoomManager {
       options: { ...room.options },
       seats,
       game: room.game,
-      reveal: room.reveal,
       chat: room.chat,
     };
   }
@@ -328,7 +317,6 @@ export class RoomManager {
       name: payload.name,
       token: isTokenKey(payload.token) ? payload.token : undefined,
       color: payload.color,
-      clientSeedPart: payload.clientSeedPart,
     });
 
     room.lastActivityAt = Date.now();
@@ -401,7 +389,6 @@ export class RoomManager {
         name: payload.name,
         token: isTokenKey(payload.token) ? payload.token : undefined,
         color: payload.color,
-        clientSeedPart: payload.clientSeedPart,
       });
       const snapshot = this.snapshotOf(room);
       this.cb.onState(room.roomId, snapshot);
@@ -537,7 +524,6 @@ export class RoomManager {
       seat.color = resolved;
     }
     if (typeof payload.ready === 'boolean') seat.ready = payload.ready;
-    if (payload.clientSeedPart !== undefined) seat.clientSeedPart = sanitizeSeedPart(payload.clientSeedPart);
 
     room.lastActivityAt = Date.now();
     this.emitState(room);
@@ -570,7 +556,7 @@ export class RoomManager {
     return { ok: true, data: undefined };
   }
 
-  rematch(socketId: string): OpResult {
+  rematch(socketId: string, opts?: { instant?: boolean }): OpResult {
     const ctx = this.getSeatContext(socketId);
     if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng' };
     const { room, seat } = ctx;
@@ -580,14 +566,15 @@ export class RoomManager {
     this.stopRoomTimers(room);
     room.status = 'lobby';
     room.game = null;
-    room.rng = null;
-    room.reveal = null;
     room.finishedAt = null;
     room.seats = room.seats.filter((s) => s.connected);
     for (const s of room.seats) s.ready = false;
     this.ensureHost(room);
     room.lastActivityAt = Date.now();
     this.updateEmptyTracking(room);
+    if (opts?.instant && room.seats.length >= 2) {
+      this.startRoomGame(room);
+    }
     this.emitState(room);
     return { ok: true, data: undefined };
   }
@@ -595,9 +582,6 @@ export class RoomManager {
   private startRoomGame(room: RoomInternal) {
     this.stopRoomTimers(room);
     const now = Date.now();
-    const clientSeed = `${room.roomId}|${room.seats.map((s) => s.clientSeedPart).join('|')}`;
-    const rng = new FairRng(newServerSeed(), clientSeed);
-    rng.turnRef = () => room.game?.turnNo ?? 1;
 
     const newPlayers: NewPlayer[] = room.seats.map((s) => ({
       id: s.id,
@@ -606,22 +590,13 @@ export class RoomManager {
       token: s.token,
     }));
 
-    const { state } = createGame(newPlayers, { ...room.options }, rng, { commit: rng.commit, clientSeed }, now);
+    const { state } = createGame(newPlayers, { ...room.options }, cryptoRng, now);
     for (const s of room.seats) {
       const gp = state.players.find((p) => p.id === s.id);
       if (gp) gp.connected = s.connected;
     }
-    state.fair.count = rng.nonce;
-    state.fair.recent = rng.log.slice(-15);
-    rng.onDraw = () => {
-      if (!room.game) return;
-      room.game.fair.count = rng.nonce;
-      room.game.fair.recent = rng.log.slice(-15);
-    };
 
-    room.rng = rng;
     room.game = state;
-    room.reveal = null;
     room.status = 'playing';
     room.animLockSeq = 0;
     room.lastActivityAt = now;
@@ -640,8 +615,8 @@ export class RoomManager {
           break;
         case 'move':
           hasAnim = true;
-          if (ev.mode === 'walk') est += Math.abs(ev.steps) * 440 + 1100 + (ev.passedGo ? 900 : 0);
-          else est += 1600;
+          if (ev.mode === 'walk') est += Math.round((Math.abs(ev.steps) * 440) / 1.2) + 1100 + (ev.passedGo ? 900 : 0);
+          else est += Math.round(1600 / 1.2);
           break;
         case 'card':
           hasAnim = true;
@@ -717,29 +692,18 @@ export class RoomManager {
     room.status = 'finished';
     room.finishedAt = Date.now();
     this.stopRoomTimers(room);
-    if (room.rng) {
-      const reveal: FairReveal = {
-        serverSeed: room.rng.serverSeed,
-        commit: room.rng.commit,
-        clientSeed: room.rng.clientSeed,
-        log: room.rng.log,
-      };
-      room.reveal = reveal;
-      this.cb.onReveal(room.roomId, reveal);
-    }
     this.updateEmptyTracking(room);
   }
 
   private applyGameAction(room: RoomInternal, playerId: string, action: Action, now: number): OpResult {
     const g = room.game;
-    const rng = room.rng;
-    if (!g || !rng || room.status !== 'playing') return { ok: false, error: 'Ván đấu chưa diễn ra' };
+    if (!g || room.status !== 'playing') return { ok: false, error: 'Ván đấu chưa diễn ra' };
 
     const prevActor = actorId(g);
     const prevPhase = g.phase;
     const prevDebtCount = g.debts.length;
 
-    const res = applyAction(g, playerId, action, rng, now);
+    const res = applyAction(g, playerId, action, cryptoRng, now);
     if (!res.ok) return { ok: false, error: res.error ?? 'Hành động không hợp lệ' };
 
     room.lastActivityAt = now;
@@ -949,8 +913,6 @@ export class RoomManager {
     room.chat.length = 0;
     room.seats.length = 0;
     room.game = null;
-    room.rng = null;
-    room.reveal = null;
     this.rooms.delete(roomId);
   }
 

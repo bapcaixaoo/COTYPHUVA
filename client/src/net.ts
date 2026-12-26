@@ -1,5 +1,4 @@
 import { io, type Socket } from 'socket.io-client';
-import type { FairReveal } from '../../shared/fair';
 import type {
   Ack,
   ChatMessage,
@@ -18,7 +17,6 @@ export interface NetCallbacks {
   onState: (snapshot: RoomSnapshot) => void;
   onEvents: (payload: GameEventsPayload) => void;
   onChat: (msg: ChatMessage) => void;
-  onReveal: (reveal: FairReveal) => void;
   onReconnectRoom?: (roomId: string) => void;
 }
 
@@ -80,10 +78,6 @@ export class NetClient {
 
     this.socket.on('chat:message', (msg: ChatMessage) => {
       this.cb.onChat(msg);
-    });
-
-    this.socket.on('fair:reveal', (reveal: FairReveal) => {
-      this.cb.onReveal(reveal);
     });
 
     this.socket.on('room:closed', (payload: { roomId?: string; reason?: string }) => {
@@ -162,8 +156,8 @@ export class NetClient {
     return this.emitAck('lobby:start');
   }
 
-  rematch(): Promise<Ack> {
-    return this.emitAck('room:rematch');
+  rematch(instant = false): Promise<Ack> {
+    return this.emitAck('room:rematch', { instant });
   }
 
   async sendAction(action: Action): Promise<Ack> {

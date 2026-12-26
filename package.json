@@ -2,7 +2,7 @@
   "name": "co-ty-phu-3d",
   "version": "1.0.0",
   "private": true,
-  "description": "Cờ Tỷ Phú 3D Online – giao diện tiếng Việt, provably fair, deploy 1-click lên Render",
+  "description": "Cờ Tỷ Phú 3D Online – giao diện tiếng Việt, PvP thuần người thật, deploy 1-click lên Render",
   "type": "module",
   "engines": {
     "node": ">=20"

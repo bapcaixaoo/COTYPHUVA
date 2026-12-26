@@ -12,6 +12,7 @@ import type {
   CreateRoomPayload,
   JoinResult,
   JoinRoomPayload,
+  RematchPayload,
   UpdatePlayerPayload,
 } from '../shared/protocol';
 import type { Action, GameOptions } from '../shared/types';
@@ -45,9 +46,6 @@ const rooms = new RoomManager({
   },
   onChat: (roomId, message) => {
     io.to(roomId).emit('chat:message', message);
-  },
-  onReveal: (roomId, reveal) => {
-    io.to(roomId).emit('fair:reveal', reveal);
   },
   onRoomClosed: (roomId, reason) => {
     io.to(roomId).emit('room:closed', { roomId, reason });
@@ -171,8 +169,10 @@ io.on('connection', (socket) => {
     reply(ack, res.ok ? { ok: true } : res);
   });
 
-  socket.on('room:rematch', (ack?: (r: Ack) => void) => {
-    const res = rooms.rematch(socket.id);
+  socket.on('room:rematch', (payloadOrAck?: RematchPayload | ((r: Ack) => void), maybeAck?: (r: Ack) => void) => {
+    const ack = typeof payloadOrAck === 'function' ? payloadOrAck : maybeAck;
+    const payload = typeof payloadOrAck === 'object' && payloadOrAck ? payloadOrAck : undefined;
+    const res = rooms.rematch(socket.id, { instant: Boolean(payload?.instant) });
     reply(ack, res.ok ? { ok: true } : res);
   });
 
