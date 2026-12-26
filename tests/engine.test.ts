@@ -216,7 +216,7 @@ describe('engine 32-tile Vietnam', () => {
     expect(g3.state.props[1]!.festival).toBe(true);
     expect(rentFor(g3.state, 1)).toBe(baseRent * 2);
 
-    // Sân Bay (bay tới ô bất kỳ)
+    // Sân Bay (luôn bay theo chiều kim đồng hồ, qua ô Start +200K)
     const g4 = mkGame(2);
     g4.state.current = 0;
     const me4 = g4.state.players[0].id;
@@ -226,7 +226,35 @@ describe('engine 32-tile Vietnam', () => {
     const rFly = applyAction(g4.state, me4, { type: 'chooseAirport', cell: 31 }, fixedRng([]));
     expect(rFly.ok).toBe(true);
     expect(g4.state.players[0].position).toBe(31);
+    expect(g4.state.players[0].money).toBe(2000);
+    expect(rFly.events.some((e) => e.type === 'passGo')).toBe(false);
+    expect(rFly.events.some((e) => e.type === 'move' && e.mode === 'fly' && e.steps === 7 && !e.passedGo)).toBe(true);
     expect(g4.state.phase).toBe('awaitBuy');
+
+    // Sân Bay bay qua Start (24 -> 5): steps=13, +200K
+    const g5 = mkGame(2);
+    g5.state.current = 0;
+    const me5 = g5.state.players[0].id;
+    g5.state.players[0].position = AIRPORT_INDEX;
+    g5.state.phase = 'awaitAirport';
+    const rFlyGo = applyAction(g5.state, me5, { type: 'chooseAirport', cell: 5 }, fixedRng([]));
+    expect(rFlyGo.ok).toBe(true);
+    expect(g5.state.players[0].position).toBe(5);
+    expect(g5.state.players[0].money).toBe(2200);
+    expect(rFlyGo.events.some((e) => e.type === 'passGo' && e.amount === 200)).toBe(true);
+    expect(rFlyGo.events.some((e) => e.type === 'move' && e.mode === 'fly' && e.steps === 13 && e.passedGo === true)).toBe(true);
+
+    // Sân Bay đáp đúng Start (24 -> 0): +200K lương qua vạch + quà Start (+400K với rng [0])
+    const g6 = mkGame(2);
+    g6.state.current = 0;
+    const me6 = g6.state.players[0].id;
+    g6.state.players[0].position = AIRPORT_INDEX;
+    g6.state.phase = 'awaitAirport';
+    const rFlyStart = applyAction(g6.state, me6, { type: 'chooseAirport', cell: START_INDEX }, fixedRng([[0]]));
+    expect(rFlyStart.ok).toBe(true);
+    expect(g6.state.players[0].position).toBe(START_INDEX);
+    expect(g6.state.players[0].money).toBe(2600);
+    expect(rFlyStart.events.some((e) => e.type === 'passGo' && e.amount === 200)).toBe(true);
     expect(FESTIVAL_INDEX).toBe(16);
     expect(AIRPORT_INDEX).toBe(24);
   });

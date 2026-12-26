@@ -2383,9 +2383,14 @@ export class BoardScene {
       const fromPos = tv.group.position.clone();
       const toPos = this.getSlotWorldPos(to, 0, 1, to === JAIL_INDEX && mode === 'jump');
       if (mode === 'fly') {
-        const dur = Math.round((this.ultraLight ? 420 : 1280) * speedFactor);
+        const cwSteps = steps > 0 ? steps : (to - from + BOARD_SIZE) % BOARD_SIZE || BOARD_SIZE;
+        const path: number[] = [from];
+        for (let k = 1; k <= cwSteps; k++) {
+          path.push((from + k) % BOARD_SIZE);
+        }
+        const dur = Math.round((this.ultraLight ? 360 + cwSteps * 14 : 850 + cwSteps * 52) * speedFactor);
         tv.targetCell = to;
-        tv.anim = { mode: 'fly', path: [from, to], startTime: performance.now(), stepMs: dur, totalMs: dur, lastStepIdx: -1, lastTrailAt: 0, fromPos, toPos, resolve };
+        tv.anim = { mode: 'fly', path, startTime: performance.now(), stepMs: dur, totalMs: dur, lastStepIdx: -1, lastTrailAt: 0, fromPos, toPos, onStep, resolve };
       } else if (mode === 'jump') {
         const dur = Math.round((this.ultraLight ? 260 : 540) * speedFactor);
         tv.targetCell = to;
@@ -2605,15 +2610,31 @@ export class BoardScene {
       if (a.mode === 'fly') {
         const t = elapsed / a.totalMs;
         const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-        const arcY = Math.sin(t * Math.PI) * 4.5;
-        this._tmpVecC.lerpVectors(a.fromPos, a.toPos, ease);
+        const maxSeg = Math.max(1, a.path.length - 1);
+        const f = ease * maxSeg;
+        const curIdx = Math.min(a.path.length - 1, Math.floor(f));
+        if (curIdx > a.lastStepIdx) {
+          for (let s = a.lastStepIdx + 1; s <= curIdx; s++) {
+            a.onStep?.(s, a.path[s]);
+          }
+          a.lastStepIdx = curIdx;
+        }
+
+        const arcY = Math.sin(t * Math.PI) * (2.6 + Math.min(2.0, a.path.length * 0.07));
+        this.sampleClockwiseFlightPoint(a.path, f, this._tmpVecC);
+        this.sampleClockwiseFlightPoint(a.path, Math.min(maxSeg, f + 0.08), this._tmpVecA);
+        const dx = this._tmpVecA.x - this._tmpVecC.x;
+        const dz = this._tmpVecA.z - this._tmpVecC.z;
+        const yaw =
+          dx * dx + dz * dz > 1e-6
+            ? Math.atan2(dx, dz)
+            : Math.atan2(a.toPos.x - a.fromPos.x, a.toPos.z - a.fromPos.z);
         this._tmpVecC.y = SURFACE_Y + arcY;
 
-        const yaw = Math.atan2(a.toPos.x - a.fromPos.x, a.toPos.z - a.fromPos.z);
-        const pitch = -Math.cos(t * Math.PI) * 0.36;
-        const bank = Math.sin(t * Math.PI * 2) * 0.22;
+        const pitch = -Math.cos(t * Math.PI) * 0.34;
+        const bank = -0.22 * Math.sin(t * Math.PI);
 
-        // Hiện máy bay 3D đón & chở con vật bay vòng cung rồi đáp xuống
+        // Hiện máy bay 3D đón & chở con vật bay vòng cung theo chiều kim đồng hồ rồi đáp xuống
         this.airplaneGroup.visible = true;
         this.airplaneGroup.position.copy(this._tmpVecC);
         this.airplaneGroup.position.y += 0.18;
@@ -2802,6 +2823,45 @@ export class BoardScene {
 
     if (animating) this.requestRender();
   };
+
+  /** Nội suy Catmull-Rom 2D theo chiều kim đồng hồ quanh 32 ô (Zero GC) */
+  private sampleClockwiseFlightPoint(path: number[], f: number, out: THREE.Vector3): void {
+    const n = path.length;
+    if (n === 0) return;
+    if (n === 1) {
+      const wp = this.getWalkWaypoint(path[0]);
+      out.set(wp.x, SURFACE_Y, wp.z);
+      return;
+    }
+    const maxSeg = n - 1;
+    const clamped = Math.max(0, Math.min(maxSeg, f));
+    const i1 = Math.min(maxSeg - 1, Math.floor(clamped));
+    const i0 = Math.max(0, i1 - 1);
+    const i2 = Math.min(maxSeg, i1 + 1);
+    const i3 = Math.min(maxSeg, i1 + 2);
+    const t = clamped - i1;
+    const t2 = t * t;
+    const t3 = t2 * t;
+
+    const p0 = this.getWalkWaypoint(path[i0]);
+    const p1 = this.getWalkWaypoint(path[i1]);
+    const p2 = this.getWalkWaypoint(path[i2]);
+    const p3 = this.getWalkWaypoint(path[i3]);
+
+    const x =
+      0.5 *
+      (2 * p1.x +
+        (-p0.x + p2.x) * t +
+        (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 +
+        (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3);
+    const z =
+      0.5 *
+      (2 * p1.z +
+        (-p0.z + p2.z) * t +
+        (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 +
+        (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3);
+    out.set(x, SURFACE_Y, z);
+  }
 
   /** 14 kiểu di chuyển riêng biệt, Zero GC cho từng con vật trong PET_CATALOG */
   private applyPetWalkMotion(

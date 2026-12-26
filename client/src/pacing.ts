@@ -273,8 +273,21 @@ export class PacingController {
                 this.sound.playStep(i + stepsToGo);
               });
             } else {
-              await this.boardScene.playTokenMove(ev.playerId, ev.from, ev.to, ev.steps, ev.mode, speed, (stepIdx) => {
-                this.sound.playStep(stepIdx);
+              await this.boardScene.playTokenMove(ev.playerId, ev.from, ev.to, ev.steps, ev.mode, speed, (stepIdx, cellIdx) => {
+                if (ev.mode === 'fly') {
+                  if (ev.passedGo && ev.to !== START_INDEX && cellIdx === START_INDEX && !consumedPassGo) {
+                    consumedPassGo = true;
+                    this.sound.playMoney(200);
+                    this.boardScene.emitPassGoBurst(START_INDEX);
+                    const pos = this.boardScene.getCellScreenPosition(START_INDEX);
+                    this.fx.spawnFloatingMoney(200, ev.playerId, pos);
+                    store.toast('+200K Lương bay qua Bắt Đầu!', 'ok', 2200);
+                    pl.money += 200;
+                    this.onWorkingState(working);
+                  }
+                } else {
+                  this.sound.playStep(stepIdx);
+                }
               });
             }
 

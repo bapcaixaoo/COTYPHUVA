@@ -1260,9 +1260,16 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
       if (!Number.isInteger(a.cell) || a.cell < 0 || a.cell >= BOARD_SIZE || a.cell === AIRPORT_INDEX) {
         return fail('Điểm đến không hợp lệ');
       }
-      ev.push({ type: 'move', playerId: pl.id, from: AIRPORT_INDEX, to: a.cell, steps: 0, mode: 'fly' });
+      const steps = (a.cell - AIRPORT_INDEX + BOARD_SIZE) % BOARD_SIZE;
+      const passedGo = AIRPORT_INDEX + steps >= BOARD_SIZE;
+      ev.push({ type: 'move', playerId: pl.id, from: AIRPORT_INDEX, to: a.cell, steps, mode: 'fly', passedGo });
       pl.position = a.cell;
-      log(s, `${pl.name} bay thẳng từ Sân Bay tới ${BOARD[a.cell].name}!`, 'corner');
+      if (passedGo) {
+        pl.money += GO_SALARY;
+        ev.push({ type: 'passGo', playerId: pl.id, amount: GO_SALARY });
+        log(s, `${pl.name} bay qua Bắt Đầu, nhận ${formatMoney(GO_SALARY)} lương qua vạch.`, 'money');
+      }
+      log(s, `${pl.name} bay từ Sân Bay tới ${BOARD[a.cell].name}!`, 'corner');
       s.phase = 'preRoll';
       landOn(s, ev, rng, pl);
       resolvePostAction(s, ev);
