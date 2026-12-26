@@ -404,13 +404,8 @@ input:focus, select:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba
   background: rgba(255, 253, 248, 0.96);
 }
 .rail-btn.muted-off { background: #fee2e2; border-color: #b91c1c; }
-.left-rail-audio-wrap .popover {
-  top: 50%;
-  left: 62px;
-  right: auto;
-  transform: translateY(-50%);
-}
-.left-rail-pop {
+.left-rail-audio-wrap .popover,
+.popover.left-rail-pop {
   top: 50%;
   left: 62px;
   right: auto;
