@@ -60,7 +60,7 @@ export const GROUP_NAMES: Record<ColorGroup, string> = {
   coral: 'Tây Nguyên',
   amber: 'Duyên Hải',
   crimson: 'Miền Bắc',
-  royal: 'Đô Thị Lớn',
+  royal: 'Đô Thị',
 };
 
 export const ALL_GROUPS: ColorGroup[] = ['lime', 'sky', 'coral', 'amber', 'crimson', 'royal'];
@@ -97,7 +97,7 @@ export const BOARD: Cell[] = [
   P(1, 'Cần Thơ', 'lime', 80, [8, 35, 90, 210, 320, 480], 50),
   { index: 2, type: 'chance', name: 'Cơ Hội', sub: 'Rút thẻ bất ngờ', icon: 'red_question_mark' },
   P(3, 'Bến Tre', 'lime', 90, [10, 40, 100, 230, 350, 520], 50),
-  B(4, 'Biển Mỹ Khê'),
+  B(4, 'Mỹ Khê'),
   P(5, 'Cà Mau', 'lime', 100, [12, 45, 115, 250, 380, 560], 50),
   P(6, 'Huế', 'sky', 130, [14, 60, 145, 310, 460, 680], 70),
   P(7, 'Hội An', 'sky', 140, [16, 65, 160, 340, 500, 720], 70),
@@ -106,16 +106,16 @@ export const BOARD: Cell[] = [
   P(9, 'Quy Nhơn', 'sky', 150, [18, 70, 175, 360, 540, 760], 70),
   { index: 10, type: 'chest', name: 'Khí Vận', sub: 'Quà tặng may mắn', icon: 'wrapped_gift' },
   P(11, 'Đà Lạt', 'coral', 180, [22, 90, 220, 460, 680, 950], 100),
-  B(12, 'Biển Nha Trang'),
-  P(13, 'Buôn Ma Thuột', 'coral', 190, [24, 95, 235, 490, 720, 1000], 100),
-  { index: 14, type: 'tax', name: 'Thuế Du Lịch', sub: 'Nộp 150K', taxAmount: 150, icon: 'money_bag' },
+  B(12, 'Nha Trang'),
+  P(13, 'Đắk Lắk', 'coral', 190, [24, 95, 235, 490, 720, 1000], 100),
+  { index: 14, type: 'tax', name: 'Thuế Phí', sub: 'Nộp 150K', taxAmount: 150, icon: 'money_bag' },
   P(15, 'Pleiku', 'coral', 200, [26, 105, 250, 520, 760, 1050], 100),
 
   { index: 16, type: 'festival', name: 'Lễ Hội', sub: 'Chọn 1 ô đất ×2 thuê', icon: 'party_popper' },
   P(17, 'Vũng Tàu', 'amber', 230, [30, 120, 290, 600, 860, 1200], 120),
   { index: 18, type: 'chance', name: 'Cơ Hội', sub: 'Rút thẻ bất ngờ', icon: 'red_question_mark' },
   P(19, 'Phan Thiết', 'amber', 240, [32, 130, 310, 630, 900, 1250], 120),
-  B(20, 'Biển Mũi Né'),
+  B(20, 'Mũi Né'),
   P(21, 'Ninh Thuận', 'amber', 250, [35, 140, 330, 660, 940, 1300], 120),
   P(22, 'Sa Pa', 'crimson', 290, [40, 165, 390, 760, 1080, 1480], 150),
   P(23, 'Hạ Long', 'crimson', 300, [44, 175, 410, 800, 1140, 1560], 150),
@@ -124,9 +124,9 @@ export const BOARD: Cell[] = [
   P(25, 'Hải Phòng', 'crimson', 320, [48, 190, 440, 840, 1200, 1650], 150),
   { index: 26, type: 'chest', name: 'Khí Vận', sub: 'Quà tặng may mắn', icon: 'wrapped_gift' },
   P(27, 'Đà Nẵng', 'royal', 360, [55, 220, 520, 980, 1380, 1900], 200),
-  B(28, 'Đảo Phú Quốc'),
+  B(28, 'Phú Quốc'),
   P(29, 'Hà Nội', 'royal', 380, [60, 240, 560, 1060, 1480, 2050], 200),
-  { index: 30, type: 'tax', name: 'Thuế Sang Trọng', sub: 'Nộp 200K', taxAmount: 200, icon: 'gem_stone' },
+  { index: 30, type: 'tax', name: 'Thuế VIP', sub: 'Nộp 200K', taxAmount: 200, icon: 'gem_stone' },
   P(31, 'TP.HCM', 'royal', 420, [70, 270, 640, 1200, 1650, 2300], 200),
 ];
 

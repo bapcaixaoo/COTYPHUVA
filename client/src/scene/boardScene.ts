@@ -43,6 +43,8 @@ const WORLD_MODEL_PATHS = {
   hotel: '/assets/kenney/commercial/building-skyscraper-a.glb',
   hotelLuxury: '/assets/kenney/commercial/building-skyscraper-c.glb',
   hotelAlt: '/assets/kenney/commercial/building-skyscraper-d.glb',
+  hotelE: '/assets/kenney/commercial/building-skyscraper-e.glb',
+  commercialA: '/assets/kenney/commercial/building-a.glb',
   parasolA: '/assets/kenney/commercial/detail-parasol-a.glb',
   parasolB: '/assets/kenney/commercial/detail-parasol-b.glb',
   awningWide: '/assets/kenney/commercial/detail-awning-wide.glb',
@@ -51,12 +53,14 @@ const WORLD_MODEL_PATHS = {
   airportBldg: '/assets/kenney/industrial/building-a.glb',
   jailBldg: '/assets/kenney/industrial/building-c.glb',
 
-  // Trang trí phẳng tối giản cho 4 góc nền ngoại vi & Bãi Biển
+  // Trang trí phẳng tối giản cho 4 góc nền ngoại vi, thành phố trung tâm & Bãi Biển
+  treePalmTall: '/assets/kenney/nature/tree_palmTall.glb',
   treePalmShort: '/assets/kenney/nature/tree_palmShort.glb',
   treePalmBend: '/assets/kenney/nature/tree_palmBend.glb',
   lilyLarge: '/assets/kenney/nature/lily_large.glb',
   flowerYellow: '/assets/kenney/nature/flower_yellowA.glb',
   flowerRed: '/assets/kenney/nature/flower_redA.glb',
+  flowerPurple: '/assets/kenney/nature/flower_purpleA.glb',
   bush: '/assets/kenney/nature/plant_bushLarge.glb',
 } as const;
 
@@ -272,6 +276,7 @@ export class BoardScene {
   private readonly tokens = new Map<string, TokenVisual>();
 
   private readonly outerWorldGroup = new THREE.Group();
+  private readonly centerCityLayer = new THREE.Group();
   private readonly landmarkLayer = new THREE.Group();
   private readonly tokenLayer = new THREE.Group();
   private readonly buildingLayer = new THREE.Group();
@@ -382,8 +387,8 @@ export class BoardScene {
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
 
-    // FOV hẹp Isometric 28° — khóa cứng tuyệt đối (bỏ OrbitControls)
-    this.camera = new THREE.PerspectiveCamera(28, width / height, 1, 180);
+    // FOV hẹp gần trực giao Isometric 19° — khóa cứng tuyệt đối (bỏ OrbitControls)
+    this.camera = new THREE.PerspectiveCamera(19, width / height, 1, 220);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !initialUltraLight,
@@ -400,7 +405,7 @@ export class BoardScene {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = !initialUltraLight;
-    this.maxAniso = Math.min(4, this.renderer.capabilities.getMaxAnisotropy() || 2);
+    this.maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4);
     container.appendChild(this.renderer.domElement);
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
@@ -607,6 +612,8 @@ export class BoardScene {
     this.outerWorldGroup.visible = true;
     this.scene.add(this.outerWorldGroup);
 
+    this.centerCityLayer.visible = true;
+    this.boardRoot.add(this.centerCityLayer);
     this.landmarkLayer.visible = true;
     this.boardRoot.add(this.landmarkLayer);
     this.boardRoot.add(this.buildingLayer);
@@ -667,21 +674,20 @@ export class BoardScene {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
 
-    // Tính khoảng cách tự động để Hình Thoi 45° luôn vừa vặn, cân đối, không bị HUD che đỉnh
-    const elev = (44 * Math.PI) / 180;
+    // Góc lài ngang rộng (32°, FOV 19°) như ảnh mẫu để thấy rõ chi tiết từng ô thẻ ở cả 4 cạnh
+    const elev = (32 * Math.PI) / 180;
     const vFov = (this.camera.fov * Math.PI) / 180;
     const tanV = Math.tan(vFov / 2);
     const tanH = tanV * aspect;
 
-    // Bán kính bao quanh 4 đỉnh hình thoi (cộng nhẹ phần landmark góc & chừa chỗ pill trên/nút dưới)
-    const halfH = 9.75;
-    const halfW = 11.4;
+    const halfH = 7.35;
+    const halfW = 13.0;
     const distV = halfH / tanV;
     const distH = halfW / tanH;
-    const dist = Math.max(distV, distH) * 1.04;
+    const dist = Math.max(distV, distH);
 
     const targetY = 0;
-    const targetZ = 1.05;
+    const targetZ = 1.15;
     this.camera.position.set(0, targetY + dist * Math.sin(elev), targetZ + dist * Math.cos(elev));
     this.camera.lookAt(0, targetY, targetZ);
     this.camera.updateMatrixWorld(true);
@@ -768,10 +774,10 @@ export class BoardScene {
     const cornerIslandGeo = new THREE.CylinderGeometry(3.8, 4.3, 0.14, 16);
     const cornerTurfGeo = new THREE.CylinderGeometry(3.3, 3.6, 0.1, 16);
     const cornerCoords: [number, number][] = [
-      [-14.8, -8.4],
-      [14.8, -8.4],
-      [-14.8, 8.8],
-      [14.8, 8.8],
+      [-16.4, -8.9],
+      [16.4, -8.9],
+      [-16.4, 8.9],
+      [16.4, 8.9],
     ];
     for (const [cx, cz] of cornerCoords) {
       const sand = new THREE.Mesh(cornerIslandGeo, sandMat);
@@ -1031,20 +1037,24 @@ export class BoardScene {
           const targetSize =
             key === 'house1' || key === 'house2' || key === 'house3' || key === 'house4'
               ? 1.12
-              : key === 'hotel' || key === 'hotelLuxury' || key === 'hotelAlt'
+              : key === 'hotel' || key === 'hotelLuxury' || key === 'hotelAlt' || key === 'hotelE'
                 ? 1.78
-                : key === 'parasolA' || key === 'parasolB'
-                  ? 0.56
-                  : key === 'awningWide'
-                    ? 0.88
-                    : key === 'airportBldg' || key === 'jailBldg'
-                      ? 0.78
-                      : key === 'treePalmBend' || key === 'treePalmShort'
-                        ? 0.76
-                        : key === 'lilyLarge'
-                          ? 0.8
-                          : 0.34;
-          const noShadow = key === 'lilyLarge' || key === 'flowerYellow' || key === 'flowerRed';
+                : key === 'commercialA'
+                  ? 1.24
+                  : key === 'parasolA' || key === 'parasolB'
+                    ? 0.56
+                    : key === 'awningWide'
+                      ? 0.88
+                      : key === 'airportBldg' || key === 'jailBldg'
+                        ? 0.82
+                        : key === 'treePalmTall'
+                          ? 1.08
+                          : key === 'treePalmBend' || key === 'treePalmShort'
+                            ? 0.78
+                            : key === 'lilyLarge'
+                              ? 0.8
+                              : 0.34;
+          const noShadow = key === 'lilyLarge' || key === 'flowerYellow' || key === 'flowerRed' || key === 'flowerPurple';
           this.worldPrototypes.set(key, normalizePrototype(gltf.scene, targetSize, { castShadow: !noShadow }));
         } catch (err) {
           console.warn('[BoardScene] World model load skipped:', key, err);
@@ -1055,6 +1065,7 @@ export class BoardScene {
     if (this.disposed) return;
     this.assetsReady = true;
     this.buildCornerLotusPads();
+    this.buildCenterCity();
     this.buildSpecialCornerLandmarks();
     this.buildingGroups.clear();
     this.buildingLayer.clear();
@@ -1166,70 +1177,145 @@ export class BoardScene {
     }
   }
 
+  /** Dựng Thành Phố 3D thu nhỏ ở 4 góc phần tư trung tâm, chừa trống quảng trường tròn lăn xúc xắc */
+  private buildCenterCity(): void {
+    this.centerCityLayer.clear();
+    const y = SURFACE_Y - 0.04;
+
+    // Khu Bắc (Cao ốc trung tâm)
+    this.place(this.centerCityLayer, 'hotelLuxury', -2.55, y, -2.55, Math.PI * 0.25, 0.84);
+    this.place(this.centerCityLayer, 'hotelE', -3.55, y, -2.15, 0, 0.76);
+    this.place(this.centerCityLayer, 'hotelAlt', -2.15, y, -3.5, Math.PI * 0.5, 0.72);
+    this.place(this.centerCityLayer, 'commercialA', -3.55, y, -3.45, Math.PI * 0.25, 0.8);
+
+    // Khu Đông (Thương mại & Nghỉ dưỡng)
+    this.place(this.centerCityLayer, 'hotel', 2.6, y, -2.55, -Math.PI * 0.25, 0.82);
+    this.place(this.centerCityLayer, 'commercialA', 3.55, y, -2.1, -Math.PI * 0.5, 0.78);
+    this.place(this.centerCityLayer, 'house4', 2.15, y, -3.5, 0, 0.8);
+    this.place(this.centerCityLayer, 'awningWide', 3.45, y, -3.45, Math.PI * 0.75, 0.82);
+    this.place(this.centerCityLayer, 'parasolA', 2.75, y, -3.75, 0.4, 0.8);
+
+    // Khu Tây (Khu Dân cư)
+    this.place(this.centerCityLayer, 'house3', -2.65, y, 2.6, Math.PI * 0.25, 0.84);
+    this.place(this.centerCityLayer, 'house2', -3.6, y, 2.05, Math.PI * 0.5, 0.78);
+    this.place(this.centerCityLayer, 'house1', -2.1, y, 3.55, Math.PI, 0.78);
+    this.place(this.centerCityLayer, 'commercialA', -3.55, y, 3.45, Math.PI * 0.5, 0.76);
+
+    // Khu Nam (Công viên & phố thấp tầng phía gần camera để không che ô cạnh trên)
+    this.place(this.centerCityLayer, 'house1', 2.75, y, 2.75, -Math.PI * 0.25, 0.76);
+    this.place(this.centerCityLayer, 'house2', 3.65, y, 2.1, -Math.PI * 0.5, 0.72);
+    this.place(this.centerCityLayer, 'awningWide', 2.2, y, 3.55, -Math.PI * 0.25, 0.78);
+    this.place(this.centerCityLayer, 'parasolB', 3.35, y, 3.45, -0.5, 0.8);
+
+    // Cây dừa, bụi cây & hoa công viên (ngoài vòng xoay r >= 2.25)
+    this.placeInstanced(this.centerCityLayer, 'treePalmTall', [
+      { x: -1.65, y, z: -2.05, rotY: 0.4, scale: 0.78 },
+      { x: 2.05, y, z: -1.65, rotY: 1.5, scale: 0.74 },
+      { x: -4.15, y, z: -1.35, rotY: 2.2, scale: 0.72 },
+      { x: 4.15, y, z: 1.35, rotY: 0.9, scale: 0.68 },
+    ]);
+    this.placeInstanced(this.centerCityLayer, 'treePalmShort', [
+      { x: -2.05, y, z: 1.75, rotY: 0.8, scale: 0.82 },
+      { x: 1.75, y, z: 2.15, rotY: 2.1, scale: 0.8 },
+      { x: -1.35, y, z: 4.15, rotY: 1.1, scale: 0.76 },
+      { x: 1.45, y, z: -4.15, rotY: 2.6, scale: 0.76 },
+    ]);
+    this.placeInstanced(this.centerCityLayer, 'treePalmBend', [
+      { x: 4.1, y, z: -2.95, rotY: -0.7, scale: 0.74 },
+      { x: -4.1, y, z: 2.95, rotY: 2.4, scale: 0.74 },
+    ]);
+    this.placeInstanced(this.centerCityLayer, 'bush', [
+      { x: -1.9, y, z: -4.05, scale: 0.78 },
+      { x: 1.9, y, z: 4.05, scale: 0.76 },
+      { x: -4.05, y, z: 1.65, scale: 0.74 },
+      { x: 4.05, y, z: -1.55, scale: 0.74 },
+      { x: -2.65, y, z: -1.45, scale: 0.68 },
+      { x: 2.65, y, z: 1.55, scale: 0.68 },
+    ]);
+    this.placeInstanced(this.centerCityLayer, 'flowerYellow', [
+      { x: -2.9, y, z: -1.45, scale: 0.88 },
+      { x: 2.9, y, z: -1.45, scale: 0.88 },
+      { x: -1.55, y, z: 3.15, scale: 0.84 },
+      { x: 1.55, y, z: 3.15, scale: 0.84 },
+    ]);
+    this.placeInstanced(this.centerCityLayer, 'flowerRed', [
+      { x: -1.55, y, z: -3.05, scale: 0.84 },
+      { x: 1.55, y, z: -3.05, scale: 0.84 },
+      { x: -3.15, y, z: 1.55, scale: 0.84 },
+      { x: 3.15, y, z: 1.55, scale: 0.84 },
+    ]);
+    this.placeInstanced(this.centerCityLayer, 'flowerPurple', [
+      { x: -3.85, y, z: -1.55, scale: 0.86 },
+      { x: 3.85, y, z: 1.55, scale: 0.86 },
+      { x: -1.55, y, z: 3.85, scale: 0.86 },
+      { x: 1.55, y, z: -3.85, scale: 0.86 },
+    ]);
+  }
+
   private buildSpecialCornerLandmarks(): void {
     this.landmarkLayer.clear();
     this.startLeds.length = 0;
     this.runwayLights.length = 0;
     this.festivalLanterns.length = 0;
 
-    // 1) Ô 0 — XUẤT PHÁT: Cổng chào vàng rực đặt gọn mép sau (không che chữ XUẤT PHÁT & quân cờ) + 5 đèn LED vàng chạy nhẹ thường trực
+    // 1) Ô 0 — XUẤT PHÁT: Cổng chào vàng rực đặt NGAY GIỮA Ô
     const st = this.tileLayouts[START_INDEX];
     const startArch = new THREE.Group();
-    startArch.position.set(st.x - 0.96, SURFACE_Y, st.z - 0.96);
+    startArch.position.set(st.x, SURFACE_Y, st.z);
     startArch.rotation.y = Math.PI / 4;
-    startArch.scale.setScalar(0.86);
-    const pillarGeo = new THREE.CylinderGeometry(0.11, 0.14, 1.38, 8);
-    const beamGeo = new THREE.BoxGeometry(1.48, 0.2, 0.22);
+    const pillarGeo = new THREE.CylinderGeometry(0.095, 0.125, 1.2, 8);
+    const beamGeo = new THREE.BoxGeometry(1.26, 0.18, 0.2);
     const p1 = new THREE.Mesh(pillarGeo, this.goldTrimMat);
-    p1.position.set(-0.62, 0.69, 0);
+    p1.position.set(-0.52, 0.6, 0);
     const p2 = new THREE.Mesh(pillarGeo, this.goldTrimMat);
-    p2.position.set(0.62, 0.69, 0);
+    p2.position.set(0.52, 0.6, 0);
     const beam = new THREE.Mesh(beamGeo, this.goldTrimMat);
-    beam.position.set(0, 1.4, 0);
+    beam.position.set(0, 1.2, 0);
     startArch.add(p1, p2, beam);
-    const ledGeo = new THREE.SphereGeometry(0.075, 8, 8);
+    const ledGeo = new THREE.SphereGeometry(0.068, 8, 8);
     for (let k = 0; k < 5; k++) {
       const m = new THREE.MeshStandardMaterial({ color: '#fde047', emissive: '#f59e0b', emissiveIntensity: 0.6 });
       this.sharedMats.push(m);
       this.startLeds.push(m);
       const b = new THREE.Mesh(ledGeo, m);
-      b.position.set(-0.5 + k * 0.25, 1.54, 0);
+      b.position.set(-0.44 + k * 0.22, 1.33, 0);
       startArch.add(b);
     }
     this.landmarkLayer.add(startArch);
 
-    // 2) Ô 8 — NHÀ TÙ: Trạm gác + đèn cảnh báo đỏ-xanh nhấp nháy thường trực trên nóc
+    // 2) Ô 8 — NHÀ TÙ: Trạm gác + đèn cảnh báo đỏ-xanh ngay GIỮA Ô
     const jl = this.tileLayouts[JAIL_INDEX];
-    this.place(this.landmarkLayer, 'jailBldg', jl.x - 1.05, SURFACE_Y, jl.z + 1.05, Math.PI * 0.75, 1.15);
-    const sirenGeo = new THREE.SphereGeometry(0.14, 8, 8);
+    this.place(this.landmarkLayer, 'jailBldg', jl.x, SURFACE_Y, jl.z, Math.PI / 4, 1.06);
+    const sirenGeo = new THREE.SphereGeometry(0.12, 8, 8);
     this.jailSirenRed = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 0.9 });
     this.jailSirenBlue = new THREE.MeshStandardMaterial({ color: '#3b82f6', emissive: '#3b82f6', emissiveIntensity: 0.25 });
     const sr = new THREE.Mesh(sirenGeo, this.jailSirenRed);
-    sr.position.set(jl.x - 1.18, SURFACE_Y + 0.94, jl.z + 0.92);
+    sr.position.set(jl.x - 0.14, SURFACE_Y + 0.86, jl.z - 0.14);
     const sb = new THREE.Mesh(sirenGeo, this.jailSirenBlue);
-    sb.position.set(jl.x - 0.92, SURFACE_Y + 0.94, jl.z + 1.18);
+    sb.position.set(jl.x + 0.14, SURFACE_Y + 0.86, jl.z + 0.14);
     this.landmarkLayer.add(sr, sb);
 
-    // 3) Ô 16 — LỄ HỘI: Mái che + đèn lồng vàng–hồng bập bềnh + cờ sắc màu + sao lấp lánh thường trực
+    // 3) Ô 16 — LỄ HỘI: Mái che + đèn lồng + sao lấp lánh ngay GIỮA Ô
     const fs = this.tileLayouts[FESTIVAL_INDEX];
-    this.place(this.landmarkLayer, 'awningWide', fs.x - 0.96, SURFACE_Y, fs.z - 0.96, Math.PI * 0.25, 1.25);
-    const lanGeo = new THREE.SphereGeometry(0.16, 10, 8);
+    this.place(this.landmarkLayer, 'awningWide', fs.x, SURFACE_Y, fs.z, Math.PI / 4, 1.18);
+    const lanGeo = new THREE.SphereGeometry(0.14, 10, 8);
     const lanColors = ['#fde047', '#f472b6', '#fb923c', '#a78bfa'];
     lanColors.forEach((col, i) => {
-      const m = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.75 });
+      const m = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.78 });
       this.sharedMats.push(m);
       const sp = new THREE.Mesh(lanGeo, m);
-      sp.scale.set(1, 1.22, 1);
-      sp.position.set(fs.x - 1.18 + i * 0.24, SURFACE_Y + 1.38 + (i % 2) * 0.14, fs.z - 0.56 - i * 0.18);
+      sp.scale.set(1, 1.2, 1);
+      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      sp.position.set(fs.x + Math.cos(ang) * 0.42, SURFACE_Y + 1.24 + (i % 2) * 0.12, fs.z + Math.sin(ang) * 0.42);
       this.festivalLanterns.push(sp);
       this.landmarkLayer.add(sp);
     });
     const cornerStars = new THREE.Group();
-    cornerStars.position.set(fs.x - 0.62, SURFACE_Y + 1.35, fs.z - 0.62);
+    cornerStars.position.set(fs.x, SURFACE_Y + 1.26, fs.z);
     for (let s = 0; s < 4; s++) {
       const sp = new THREE.Sprite(this.glitterStarMat);
       const ang = (s / 4) * Math.PI * 2;
-      sp.position.set(Math.cos(ang) * 0.72, (s % 2) * 0.34, Math.sin(ang) * 0.72);
+      sp.position.set(Math.cos(ang) * 0.68, (s % 2) * 0.3, Math.sin(ang) * 0.68);
       sp.scale.setScalar(0.32);
       cornerStars.add(sp);
     }
@@ -1237,22 +1323,22 @@ export class BoardScene {
     this.festivalCornerStars = cornerStars;
     this.landmarkLayer.add(cornerStars);
 
-    // 4) Ô 24 — SÂN BAY: Nhà ga + đài kiểm soát chớp tín hiệu + 5 đèn đường băng chạy nối đuôi
+    // 4) Ô 24 — SÂN BAY: Nhà ga ngay GIỮA Ô + đài kiểm soát bên cánh & đèn đường băng
     const ap = this.tileLayouts[AIRPORT_INDEX];
-    this.place(this.landmarkLayer, 'airportBldg', ap.x + 1.05, SURFACE_Y, ap.z - 1.05, -Math.PI * 0.25, 1.18);
-    const towerGeo = new THREE.CylinderGeometry(0.1, 0.14, 1.18, 8);
+    this.place(this.landmarkLayer, 'airportBldg', ap.x, SURFACE_Y, ap.z, Math.PI / 4, 1.06);
+    const towerGeo = new THREE.CylinderGeometry(0.09, 0.13, 1.08, 8);
     const tower = new THREE.Mesh(towerGeo, this.whiteStripeMat);
-    tower.position.set(ap.x + 1.26, SURFACE_Y + 0.59, ap.z - 0.78);
+    tower.position.set(ap.x + 0.42, SURFACE_Y + 0.54, ap.z - 0.42);
     this.airportTowerBeacon = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 1.0 });
-    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 8), this.airportTowerBeacon);
-    beacon.position.set(ap.x + 1.26, SURFACE_Y + 1.24, ap.z - 0.78);
+    const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), this.airportTowerBeacon);
+    beacon.position.set(ap.x + 0.42, SURFACE_Y + 1.14, ap.z - 0.42);
     this.landmarkLayer.add(tower, beacon);
     for (let k = 0; k < 5; k++) {
       const m = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 0.45 });
       this.sharedMats.push(m);
       this.runwayLights.push(m);
       const led = new THREE.Mesh(ledGeo, m);
-      led.position.set(ap.x - 0.8 + k * 0.4, SURFACE_Y + 0.08, ap.z - 1.02);
+      led.position.set(ap.x - 0.68 + k * 0.34, SURFACE_Y + 0.08, ap.z + 0.84);
       this.landmarkLayer.add(led);
     }
 
@@ -1306,24 +1392,24 @@ export class BoardScene {
     const l = this.tileLayouts[safeIdx];
     const cos = Math.cos(l.rotY);
     const sin = Math.sin(l.rotY);
-    let lx = 0;
-    let lz = l.isCorner ? 0.0 : PAWN_LANE_Z;
+    let lx = l.isCorner ? 0.52 : 0;
+    let lz = l.isCorner ? 0.52 : PAWN_LANE_Z;
 
     if (safeIdx === JAIL_INDEX && inJail) {
       const jailOffsets: [number, number][] = [
-        [0.3, -0.3],
-        [-0.3, -0.3],
-        [0.3, 0.3],
-        [-0.3, 0.3],
+        [0.42, -0.42],
+        [-0.42, -0.42],
+        [0.42, 0.42],
+        [-0.42, 0.42],
       ];
       [lx, lz] = jailOffsets[slotIndex % 4];
     } else if (totalOnCell > 1) {
       if (l.isCorner) {
         const cornerSpread: [number, number][] = [
-          [-0.46, 0.24],
-          [0.46, 0.24],
-          [-0.46, -0.34],
-          [0.46, -0.34],
+          [-0.56, 0.56],
+          [0.56, 0.56],
+          [-0.56, -0.52],
+          [0.56, -0.52],
         ];
         [lx, lz] = cornerSpread[slotIndex % 4];
       } else if (totalOnCell === 2) {
@@ -1834,7 +1920,7 @@ export class BoardScene {
       // Đèn lồng LỄ HỘI bập bềnh ấm áp + sao lấp lánh xoay quanh mái vòm ô 16
       for (let i = 0; i < this.festivalLanterns.length; i++) {
         const lan = this.festivalLanterns[i];
-        lan.position.y = SURFACE_Y + 1.38 + (i % 2) * 0.14 + Math.sin(this.ambientClock * 2.2 + i) * 0.06;
+        lan.position.y = SURFACE_Y + 1.24 + (i % 2) * 0.12 + Math.sin(this.ambientClock * 2.2 + i) * 0.06;
       }
       if (this.festivalCornerStars && this.festivalCornerStars.visible) {
         this.festivalCornerStars.rotation.y += 0.12;
