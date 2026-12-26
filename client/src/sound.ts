@@ -1,5 +1,4 @@
-import type { GameEvent } from '../../shared/types';
-import { store } from './state';
+import { BgmManager, type BgmStatus } from './bgm';
 
 export type SoundKey = 'coin' | 'jump' | 'land' | 'placement-a' | 'removal-a' | 'toggle';
 
@@ -12,29 +11,90 @@ const SOUND_FILES: Record<SoundKey, string> = {
   toggle: '/assets/sounds/toggle.ogg',
 };
 
+const BASE_WEIGHT: Record<SoundKey, number> = {
+  coin: 0.72,
+  jump: 0.58,
+  land: 0.65,
+  'placement-a': 0.72,
+  'removal-a': 0.68,
+  toggle: 0.45,
+};
+
+export interface AudioPrefs {
+  sfxEnabled: boolean;
+  sfxVolume: number;
+  bgmEnabled: boolean;
+  bgmVolume: number;
+}
+
 export class SoundManager {
   private readonly cache = new Map<SoundKey, HTMLAudioElement>();
+  private readonly bgm: BgmManager;
   private unlocked = false;
+  private sfxEnabled = true;
+  private sfxVolume = 65;
+  private bgmEnabled = true;
+  private bgmVolume = 28;
+  private lastBgmWasOn = true;
+  private lastSfxWasOn = true;
 
-  unlock(): void {
-    if (this.unlocked) return;
-    this.unlocked = true;
-    for (const [key, url] of Object.entries(SOUND_FILES) as [SoundKey, string][]) {
-      const audio = new Audio(url);
-      audio.preload = 'auto';
-      audio.volume = key === 'toggle' ? 0.35 : 0.48;
-      this.cache.set(key, audio);
-    }
+  constructor(initial: AudioPrefs, onBgmStatus?: (status: BgmStatus) => void) {
+    this.sfxEnabled = initial.sfxEnabled;
+    this.sfxVolume = initial.sfxVolume;
+    this.bgmEnabled = initial.bgmEnabled;
+    this.bgmVolume = initial.bgmVolume;
+    this.bgm = new BgmManager({
+      enabled: initial.bgmEnabled,
+      volume: initial.bgmVolume,
+      onStatusChange: onBgmStatus,
+    });
   }
 
-  play(key: SoundKey): void {
-    if (store.state.muted) return;
-    this.unlock();
+  unlock(): void {
+    if (!this.unlocked) {
+      this.unlocked = true;
+      for (const [key, url] of Object.entries(SOUND_FILES) as [SoundKey, string][]) {
+        const audio = new Audio(url);
+        audio.preload = 'auto';
+        this.cache.set(key, audio);
+      }
+    }
+    this.bgm.onFirstUserGesture();
+  }
+
+  applyPrefs(prefs: AudioPrefs): void {
+    this.sfxEnabled = prefs.sfxEnabled;
+    this.sfxVolume = Math.max(0, Math.min(100, Math.round(prefs.sfxVolume)));
+    this.bgmEnabled = prefs.bgmEnabled;
+    this.bgmVolume = Math.max(0, Math.min(100, Math.round(prefs.bgmVolume)));
+    this.bgm.setEnabled(this.bgmEnabled);
+    this.bgm.setVolume(this.bgmVolume);
+  }
+
+  getBgmStatus(): BgmStatus {
+    return this.bgm.getStatus();
+  }
+
+  toggleQuickMute(): { sfxEnabled: boolean; bgmEnabled: boolean } {
+    if (this.sfxEnabled || this.bgmEnabled) {
+      this.lastSfxWasOn = this.sfxEnabled;
+      this.lastBgmWasOn = this.bgmEnabled;
+      return { sfxEnabled: false, bgmEnabled: false };
+    }
+    const restoreSfx = this.lastSfxWasOn || !this.lastBgmWasOn;
+    const restoreBgm = this.lastBgmWasOn;
+    return { sfxEnabled: restoreSfx, bgmEnabled: restoreBgm };
+  }
+
+  play(key: SoundKey, gainMultiplier = 1): void {
+    if (!this.sfxEnabled || this.sfxVolume <= 0) return;
+    if (!this.unlocked) this.unlock();
     const base = this.cache.get(key);
     if (!base) return;
     try {
       const node = base.cloneNode(true) as HTMLAudioElement;
-      node.volume = base.volume;
+      const v = (this.sfxVolume / 100) * BASE_WEIGHT[key] * gainMultiplier;
+      node.volume = Math.max(0, Math.min(1, v));
       void node.play().catch(() => {
         // trình duyệt chặn autoplay trước khi tương tác
       });
@@ -43,40 +103,22 @@ export class SoundManager {
     }
   }
 
-  playEventSounds(events: GameEvent[]): void {
-    if (store.state.muted || events.length === 0) return;
-    const played = new Set<SoundKey>();
-    for (const ev of events) {
-      let key: SoundKey | null = null;
-      switch (ev.type) {
-        case 'dice':
-          key = 'jump';
-          break;
-        case 'move':
-          key = ev.mode === 'jump' ? 'land' : 'jump';
-          break;
-        case 'money':
-        case 'buy':
-          key = 'coin';
-          break;
-        case 'build':
-          key = 'placement-a';
-          break;
-        case 'sell':
-        case 'mortgage':
-        case 'bankrupt':
-          key = 'removal-a';
-          break;
-        case 'jail':
-          key = 'land';
-          break;
-        default:
-          key = null;
-      }
-      if (key && !played.has(key)) {
-        played.add(key);
-        this.play(key);
-      }
-    }
+  playStep(): void {
+    this.play('jump', 0.36);
+  }
+
+  playDiceRoll(): void {
+    this.play('toggle', 0.9);
+    window.setTimeout(() => this.play('land', 0.55), 180);
+  }
+
+  playFanfare(): void {
+    this.play('coin', 0.85);
+    window.setTimeout(() => this.play('placement-a', 0.8), 160);
+    window.setTimeout(() => this.play('coin', 1.0), 340);
+  }
+
+  dispose(): void {
+    this.bgm.dispose();
   }
 }

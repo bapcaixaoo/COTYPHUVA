@@ -1,7 +1,9 @@
+import type { BgmStatus } from './bgm';
 import type { ChatMessage, EmoteKey, RoomSnapshot, SessionInfo } from '../../shared/protocol';
 import type { DeckKind, TokenKey } from '../../shared/types';
 
-export type RightTab = 'log' | 'chat' | 'props';
+export type DrawerTab = null | 'chat' | 'log' | 'props';
+export type PopoverKind = null | 'audio' | 'settings' | 'fairLobby';
 export type ModalKind = null | 'trade' | 'fair' | 'gameover' | 'help';
 export type CameraPreset = 'overview' | 'low' | 'top';
 
@@ -11,17 +13,32 @@ export interface ToastItem {
   kind: 'info' | 'ok' | 'err' | 'warn';
 }
 
-export interface FloatingEmote {
+export interface SpeechBubble {
   id: number;
+  playerId: string;
   fromName: string;
   color: string;
-  emote: EmoteKey;
+  text?: string;
+  emote?: EmoteKey;
+}
+
+export interface HoveredCellInfo {
+  cellIndex: number;
+  x: number;
+  y: number;
 }
 
 export interface CardBanner {
   deck: DeckKind;
   text: string;
   playerName: string;
+  flipped: boolean;
+}
+
+export interface TurnBanner {
+  name: string;
+  color: string;
+  turnNo: number;
 }
 
 export interface AppState {
@@ -30,22 +47,31 @@ export interface AppState {
   snapshot: RoomSnapshot | null;
   session: SessionInfo | null;
   selectedCell: number | null;
-  rightTab: RightTab;
+  hoveredCell: HoveredCellInfo | null;
+  drawerTab: DrawerTab;
+  openPopover: PopoverKind;
   unreadChat: number;
   modal: ModalKind;
   tradeTargetId: string | null;
   ultraLight: boolean;
-  muted: boolean;
+  sfxEnabled: boolean;
+  sfxVolume: number;
+  bgmEnabled: boolean;
+  bgmVolume: number;
+  bgmStatus: BgmStatus;
   cameraPreset: CameraPreset;
   cardBanner: CardBanner | null;
+  turnBanner: TurnBanner | null;
+  isAnimating: boolean;
+  animLabel: string;
   toasts: ToastItem[];
-  floatingEmotes: FloatingEmote[];
+  speechBubbles: SpeechBubble[];
   homeError: string | null;
   prefillRoomId: string;
   prefName: string;
   prefToken: TokenKey;
   prefSeed: string;
-  /** Lưu lại game startedAt đã tự mở modal Game Over để không mở lặp */
+  expandLobby4: boolean;
   gameOverOpenedFor: number | null;
 }
 
@@ -53,32 +79,47 @@ const LS_NAME = 'ctp_name';
 const LS_TOKEN = 'ctp_token';
 const LS_SEED = 'ctp_seed';
 const LS_ULTRA = 'ctp_ultra_light';
-const LS_MUTED = 'ctp_muted';
+const LS_SFX_ON = 'ctp_sfx_on';
+const LS_SFX_VOL = 'ctp_sfx_vol';
+const LS_BGM_ON = 'ctp_bgm_on';
+const LS_BGM_VOL = 'ctp_bgm_vol';
 
-const VALID_TOKENS: TokenKey[] = ['taxi', 'police', 'race', 'suv'];
+const VALID_TOKENS: TokenKey[] = ['fox', 'duck', 'panda', 'penguin'];
 
-function safeGet(store: Storage, key: string): string | null {
+function safeGet(storage: Storage, key: string): string | null {
   try {
-    return store.getItem(key);
+    return storage.getItem(key);
   } catch {
     return null;
   }
 }
 
-function safeSet(store: Storage, key: string, value: string): void {
+function safeSet(storage: Storage, key: string, value: string): void {
   try {
-    store.setItem(key, value);
+    storage.setItem(key, value);
   } catch {
     // bỏ qua khi bị chặn storage
   }
 }
 
-function safeRemove(store: Storage, key: string): void {
+function safeRemove(storage: Storage, key: string): void {
   try {
-    store.removeItem(key);
+    storage.removeItem(key);
   } catch {
     // bỏ qua
   }
+}
+
+function parseBoolDefault(raw: string | null, fallback: boolean): boolean {
+  if (raw === '1') return true;
+  if (raw === '0') return false;
+  return fallback;
+}
+
+function parseVolDefault(raw: string | null, fallback: number): number {
+  const n = Number(raw);
+  if (raw === null || !Number.isFinite(n)) return fallback;
+  return Math.max(0, Math.min(100, Math.round(n)));
 }
 
 export function loadRoomSessionToken(roomId: string): string | null {
@@ -114,7 +155,17 @@ export function setUrlRoom(roomId: string | null): void {
   }
 }
 
-export type UpdateKind = 'all' | 'hud' | 'chat' | 'modal' | 'toasts' | 'emotes' | 'banner' | 'prefs';
+export type UpdateKind =
+  | 'all'
+  | 'hud'
+  | 'chat'
+  | 'modal'
+  | 'toasts'
+  | 'bubbles'
+  | 'hover'
+  | 'banner'
+  | 'prefs'
+  | 'popover';
 type Listener = (kind: UpdateKind) => void;
 
 const savedToken = safeGet(localStorage, LS_TOKEN) as TokenKey | null;
@@ -126,27 +177,39 @@ const state: AppState = {
   snapshot: null,
   session: null,
   selectedCell: null,
-  rightTab: 'log',
+  hoveredCell: null,
+  drawerTab: null,
+  openPopover: null,
   unreadChat: 0,
   modal: null,
   tradeTargetId: null,
   ultraLight: safeGet(localStorage, LS_ULTRA) === '1',
-  muted: safeGet(localStorage, LS_MUTED) === '1',
+  sfxEnabled: parseBoolDefault(safeGet(localStorage, LS_SFX_ON), true),
+  sfxVolume: parseVolDefault(safeGet(localStorage, LS_SFX_VOL), 65),
+  bgmEnabled: parseBoolDefault(safeGet(localStorage, LS_BGM_ON), true),
+  bgmVolume: parseVolDefault(safeGet(localStorage, LS_BGM_VOL), 28),
+  bgmStatus: 'idle',
   cameraPreset: 'overview',
   cardBanner: null,
+  turnBanner: null,
+  isAnimating: false,
+  animLabel: '',
   toasts: [],
-  floatingEmotes: [],
+  speechBubbles: [],
   homeError: null,
   prefillRoomId: initialRoom ?? '',
   prefName: safeGet(localStorage, LS_NAME) ?? '',
-  prefToken: savedToken && VALID_TOKENS.includes(savedToken) ? savedToken : 'taxi',
+  prefToken: savedToken && VALID_TOKENS.includes(savedToken) ? savedToken : 'fox',
   prefSeed: safeGet(localStorage, LS_SEED) ?? '',
+  expandLobby4: false,
   gameOverOpenedFor: null,
 };
 
 let toastSeq = 0;
-let emoteSeq = 0;
+let bubbleSeq = 0;
 let cardTimer: number | null = null;
+let cardFlipTimer: number | null = null;
+let turnBannerTimer: number | null = null;
 const listeners = new Set<Listener>();
 
 export const store = {
@@ -183,10 +246,37 @@ export const store = {
     this.emit('prefs');
   },
 
-  setMuted(muted: boolean): void {
-    state.muted = muted;
-    safeSet(localStorage, LS_MUTED, muted ? '1' : '0');
-    this.emit('prefs');
+  setAudio(patch: {
+    sfxEnabled?: boolean;
+    sfxVolume?: number;
+    bgmEnabled?: boolean;
+    bgmVolume?: number;
+  }): void {
+    if (patch.sfxEnabled !== undefined) {
+      state.sfxEnabled = patch.sfxEnabled;
+      safeSet(localStorage, LS_SFX_ON, patch.sfxEnabled ? '1' : '0');
+    }
+    if (patch.sfxVolume !== undefined) {
+      state.sfxVolume = Math.max(0, Math.min(100, Math.round(patch.sfxVolume)));
+      safeSet(localStorage, LS_SFX_VOL, String(state.sfxVolume));
+    }
+    if (patch.bgmEnabled !== undefined) {
+      state.bgmEnabled = patch.bgmEnabled;
+      safeSet(localStorage, LS_BGM_ON, patch.bgmEnabled ? '1' : '0');
+    }
+    if (patch.bgmVolume !== undefined) {
+      state.bgmVolume = Math.max(0, Math.min(100, Math.round(patch.bgmVolume)));
+      safeSet(localStorage, LS_BGM_VOL, String(state.bgmVolume));
+    }
+    this.emit('popover');
+  },
+
+  setBgmStatus(status: BgmStatus): void {
+    if (state.bgmStatus === status) return;
+    state.bgmStatus = status;
+    if (state.openPopover === 'audio') {
+      this.emit('popover');
+    }
   },
 
   setSelectedCell(cell: number | null): void {
@@ -195,21 +285,46 @@ export const store = {
     this.emit('hud');
   },
 
-  setRightTab(tab: RightTab): void {
-    state.rightTab = tab;
-    if (tab === 'chat') state.unreadChat = 0;
+  setHoveredCell(info: HoveredCellInfo | null): void {
+    state.hoveredCell = info;
+    this.emit('hover');
+  },
+
+  setDrawerTab(tab: DrawerTab): void {
+    state.drawerTab = state.drawerTab === tab ? null : tab;
+    if (state.drawerTab === 'chat') state.unreadChat = 0;
+    if (state.drawerTab) state.openPopover = null;
     this.emit('hud');
+  },
+
+  closeDrawer(): void {
+    if (state.drawerTab === null) return;
+    state.drawerTab = null;
+    this.emit('hud');
+  },
+
+  togglePopover(pop: Exclude<PopoverKind, null>): void {
+    state.openPopover = state.openPopover === pop ? null : pop;
+    if (state.openPopover) state.drawerTab = null;
+    this.emit('popover');
+  },
+
+  closePopover(): void {
+    if (state.openPopover === null) return;
+    state.openPopover = null;
+    this.emit('popover');
   },
 
   setModal(modal: ModalKind, tradeTargetId: string | null = null): void {
     state.modal = modal;
+    if (modal) state.openPopover = null;
     if (modal === 'trade') state.tradeTargetId = tradeTargetId;
     this.emit('modal');
   },
 
-  toast(text: string, kind: ToastItem['kind'] = 'info', ms = 3200): void {
+  toast(text: string, kind: ToastItem['kind'] = 'info', ms = 3000): void {
     const id = ++toastSeq;
-    state.toasts = [...state.toasts.slice(-3), { id, text, kind }];
+    state.toasts = [...state.toasts.slice(-2), { id, text, kind }];
     this.emit('toasts');
     window.setTimeout(() => {
       state.toasts = state.toasts.filter((t) => t.id !== id);
@@ -217,13 +332,32 @@ export const store = {
     }, ms);
   },
 
-  showCardBanner(banner: CardBanner, ms = 5200): void {
-    state.cardBanner = banner;
+  showCardBanner(banner: { deck: DeckKind; text: string; playerName: string }, ms = 4400): void {
+    state.cardBanner = { ...banner, flipped: false };
     if (cardTimer !== null) window.clearTimeout(cardTimer);
+    if (cardFlipTimer !== null) window.clearTimeout(cardFlipTimer);
     this.emit('banner');
+    cardFlipTimer = window.setTimeout(() => {
+      cardFlipTimer = null;
+      if (state.cardBanner) {
+        state.cardBanner = { ...state.cardBanner, flipped: true };
+        this.emit('banner');
+      }
+    }, state.ultraLight ? 20 : 80);
     cardTimer = window.setTimeout(() => {
       cardTimer = null;
       state.cardBanner = null;
+      this.emit('banner');
+    }, ms);
+  },
+
+  showTurnBanner(banner: TurnBanner, ms = 720): void {
+    state.turnBanner = banner;
+    if (turnBannerTimer !== null) window.clearTimeout(turnBannerTimer);
+    this.emit('banner');
+    turnBannerTimer = window.setTimeout(() => {
+      turnBannerTimer = null;
+      state.turnBanner = null;
       this.emit('banner');
     }, ms);
   },
@@ -232,24 +366,30 @@ export const store = {
     if (state.snapshot) {
       const exists = state.snapshot.chat.some((c) => c.id === msg.id);
       if (!exists) {
-        state.snapshot.chat = [...state.snapshot.chat.slice(-49), msg];
+        state.snapshot.chat = [...state.snapshot.chat.slice(-39), msg];
       }
     }
-    if (state.snapshot?.status === 'playing' && state.rightTab !== 'chat') {
+    if (state.drawerTab !== 'chat') {
       state.unreadChat++;
     }
-    if (msg.emote) {
-      const id = ++emoteSeq;
-      state.floatingEmotes = [
-        ...state.floatingEmotes.slice(-2),
-        { id, fromName: msg.fromName, color: msg.color, emote: msg.emote },
-      ];
-      this.emit('emotes');
-      window.setTimeout(() => {
-        state.floatingEmotes = state.floatingEmotes.filter((e) => e.id !== id);
-        this.emit('emotes');
-      }, 3000);
-    }
+    // Bật bong bóng thoại nhỏ cạnh thẻ nhân vật & trên đầu con vật 3D trong 3.2s
+    const id = ++bubbleSeq;
+    state.speechBubbles = [
+      ...state.speechBubbles.filter((b) => b.playerId !== msg.fromId).slice(-3),
+      {
+        id,
+        playerId: msg.fromId,
+        fromName: msg.fromName,
+        color: msg.color,
+        text: msg.text,
+        emote: msg.emote,
+      },
+    ];
+    this.emit('bubbles');
+    window.setTimeout(() => {
+      state.speechBubbles = state.speechBubbles.filter((b) => b.id !== id);
+      this.emit('bubbles');
+    }, 4500);
     this.emit('chat');
   },
 
@@ -267,5 +407,4 @@ export const store = {
   },
 };
 
-// Áp dụng class ban đầu
 document.body.classList.toggle('ultra-light', state.ultraLight);

@@ -1,31 +1,32 @@
-import { QUICK_CHATS, type RoomSnapshot } from '../../../shared/protocol';
-import {
-  DEFAULT_OPTIONS,
-  TOKENS,
-  TOKEN_NAMES,
-  type BotLevel,
-  type GameOptions,
-  type TokenKey,
-} from '../../../shared/types';
+import { EMOTE_KEYS, QUICK_CHATS, type RoomSnapshot } from '../../../shared/protocol';
+import { TOKENS, TOKEN_NAMES, type GameOptions, type TokenKey } from '../../../shared/types';
 import type { NetClient } from '../net';
 import type { SoundManager } from '../sound';
 import { extractRoomIdInput, store } from '../state';
-import { botLevelLabel, copyText, esc } from './dom';
+import { bindAudioPopoverEvents, renderAudioPopoverHtml } from './audioPopover';
+import { TOKEN_META, animalAvatarSvg, boltSvg, chatSvg, copyText, esc, kIcon } from './dom';
 
 export interface HomeLobbyDeps {
   net: NetClient;
   sound: SoundManager;
   onToggleUltra: () => void;
-  onToggleMute: () => void;
   onOpenHelp: () => void;
+}
+
+function summarizeOptions(opts: GameOptions): string {
+  const parts: string[] = [`${opts.startMoney.toLocaleString('vi-VN')}K`];
+  parts.push(opts.turnSeconds > 0 ? `${opts.turnSeconds}s` : '∞');
+  if (opts.timeLimitMin > 0) parts.push(`${opts.timeLimitMin}p`);
+  if (opts.auction) parts.push('Đấu giá');
+  return parts.join(' · ');
 }
 
 export class HomeLobbyView {
   private lastMode: 'none' | 'home' | 'lobby' = 'none';
-  private showOptions = false;
-  private botLevel: BotLevel = 'normal';
-  private opts: GameOptions = { ...DEFAULT_OPTIONS };
   private busy = false;
+  private nameDebounce: number | null = null;
+  private seedDebounce: number | null = null;
+  private lastChatDraft = '';
 
   constructor(
     private readonly root: HTMLElement,
@@ -49,192 +50,130 @@ export class HomeLobbyView {
     this.lastMode = 'none';
   }
 
+  private renderTopUtils(): string {
+    const s = store.state;
+    const anyAudioOn = s.bgmEnabled || s.sfxEnabled;
+    return `
+      <div class="top-utils">
+        <button class="btn-icon ${s.openPopover === 'audio' ? 'active' : ''}" data-act="pop-audio" title="Âm thanh (Nhạc nền & SFX)">
+          ${kIcon(anyAudioOn ? 'audioOn' : 'audioOff', { dark: true })}
+        </button>
+        <button class="btn-icon ${s.ultraLight ? 'ultra-on' : ''}" data-act="ultra" title="Chế độ Siêu nhẹ (máy yếu)">
+          ${boltSvg(s.ultraLight)}
+        </button>
+        <button class="btn-icon" data-act="help" title="Phím tắt & cách chơi">
+          ${kIcon('question', { dark: true })}
+        </button>
+      </div>
+      ${s.openPopover === 'audio' ? renderAudioPopoverHtml() : ''}
+    `;
+  }
+
   private renderHome(): void {
     const s = store.state;
-    const statusText = s.connected
-      ? '<span class="badge badge-ok">● Đã kết nối</span>'
-      : s.connecting
-        ? '<span class="badge badge-warn">● Đang kết nối...</span>'
-        : '<span class="badge badge-err">● Mất kết nối</span>';
+    const dotCls = s.connected ? 'ok' : s.connecting ? 'warn' : 'err';
+    const dotTitle = s.connected ? 'Đã kết nối' : s.connecting ? 'Đang kết nối...' : 'Mất kết nối';
 
     this.root.innerHTML = `
-      <div class="home-top-utils">
-        <button class="btn btn-sm ${s.ultraLight ? 'ultra-on' : ''}" data-act="ultra" title="Giảm hiệu ứng đồ hoạ cho laptop yếu">
-          ⚡ Siêu nhẹ: ${s.ultraLight ? 'BẬT' : 'TẮT'}
-        </button>
-        <button class="btn btn-sm" data-act="mute" title="Bật/tắt âm thanh">
-          ${s.muted ? '🔇 Tắt tiếng' : '🔊 Âm thanh'}
-        </button>
-        <button class="btn btn-sm" data-act="help" title="Phím tắt & điều khiển">❓</button>
-      </div>
+      ${this.renderTopUtils()}
       <div class="screen-center">
-        <div class="home-card col" style="gap:12px;">
+        <div class="card-panel home-card">
           <div class="row-between">
-            <div class="brand-head" style="margin:0;">
-              <img class="ico-lg" style="width:42px;height:42px;" src="/assets/emoji/game_die.png" alt="" />
+            <div class="brand-mark">
+              <div class="brand-badge">
+                ${kIcon('dice_3D_detailed', { cls: 'k-ico-lg' })}
+              </div>
               <div>
-                <h1 class="brand-title">Cờ Tỷ Phú 3D Online</h1>
-                <p class="brand-sub">Bản đồ Việt Nam & Thế giới • Provably Fair • Nhẹ cho laptop</p>
+                <h1 class="brand-title">Cờ Tỷ Phú 3D</h1>
+                <p class="brand-sub">Sa bàn thành phố · Rủ bạn chơi vui</p>
               </div>
             </div>
-            <div data-home-status>${statusText}</div>
+            <span class="status-dot ${dotCls}" data-home-dot title="${dotTitle}"></span>
           </div>
 
           ${
             s.homeError
-              ? `<div class="section-box" style="border-color:var(--danger);background:rgba(153,27,27,0.25);">
-                  <div class="row-between wrap">
-                    <span class="text-danger" style="font-weight:600;">${esc(s.homeError)}</span>
-                    ${
-                      s.prefillRoomId
-                        ? `<button class="btn btn-xs btn-primary" data-act="create-specific">Tạo phòng ${esc(s.prefillRoomId)}</button>`
-                        : ''
-                    }
-                  </div>
+              ? `<div class="error-pill row-between wrap">
+                  <span>${esc(s.homeError)}</span>
+                  ${
+                    s.prefillRoomId
+                      ? `<button class="btn btn-xs btn-primary" data-act="create-specific">Tạo ${esc(s.prefillRoomId)}</button>`
+                      : ''
+                  }
                 </div>`
               : ''
           }
 
-          <div class="options-grid" style="grid-template-columns:1.2fr 1fr;">
-            <label class="field">
-              <span>Tên người chơi</span>
-              <input type="text" maxlength="20" data-in="name" value="${esc(s.prefName)}" placeholder="VD: Minh Quân" />
-            </label>
-            <label class="field">
-              <span>Client Seed (tuỳ chọn, Provably Fair)</span>
-              <input type="text" maxlength="32" data-in="seed" value="${esc(s.prefSeed)}" placeholder="Để trống = tự sinh ngẫu nhiên" />
-            </label>
-          </div>
+          <label class="field">
+            <span>Tên của bạn</span>
+            <input type="text" maxlength="20" data-in="name" value="${esc(s.prefName)}" placeholder="Đặt biệt danh thật kêu..." />
+          </label>
 
-          <div class="col" style="gap:4px;">
-            <span style="font-size:11.5px;color:var(--muted);">Chọn quân xe 3D</span>
-            <div class="token-grid">
-              ${TOKENS.map(
-                (t) => `
-                  <button type="button" class="token-btn ${s.prefToken === t ? 'selected' : ''}" data-token="${t}">
-                    <img class="ico" src="/assets/emoji/automobile.png" alt="" />
-                    <span>${TOKEN_NAMES[t]}</span>
-                  </button>`,
-              ).join('')}
+          <div class="col" style="gap:6px;">
+            <span style="font-size:12px;font-weight:800;color:var(--ink-soft);">Chọn bạn đồng hành 3D</span>
+            <div class="token-cards">
+              ${TOKENS.map((t) => {
+                const m = TOKEN_META[t];
+                return `
+                  <button
+                    type="button"
+                    class="token-card ${s.prefToken === t ? 'selected' : ''}"
+                    data-token="${t}"
+                    style="--tok-bg:${m.bg};--tok-edge:${m.edge};"
+                  >
+                    ${animalAvatarSvg(t, 38)}
+                    <span>${m.label}</span>
+                  </button>`;
+              }).join('')}
             </div>
           </div>
 
-          <div class="section-box col" style="gap:8px;">
-            <div class="row-between">
-              <span style="font-weight:700;">Chơi ngay 1v1 / Nhóm</span>
-              <button type="button" class="btn btn-xs btn-ghost" data-act="toggle-opts">
-                ⚙️ Cài đặt ván ${this.showOptions ? '▲' : '▼'}
-              </button>
-            </div>
-            ${
-              this.showOptions
-                ? `<div class="options-grid">
-                    <label class="field">
-                      <span>Tiền khởi đầu</span>
-                      <select data-opt="startMoney">
-                        ${[1000, 1500, 2000, 2500, 3000]
-                          .map((v) => `<option value="${v}" ${this.opts.startMoney === v ? 'selected' : ''}>${v.toLocaleString('vi-VN')}K</option>`)
-                          .join('')}
-                      </select>
-                    </label>
-                    <label class="field">
-                      <span>Thời gian lượt</span>
-                      <select data-opt="turnSeconds">
-                        ${[
-                          [30, '30 giây'],
-                          [45, '45 giây'],
-                          [60, '60 giây'],
-                          [90, '90 giây'],
-                          [0, 'Không giới hạn'],
-                        ]
-                          .map(([v, l]) => `<option value="${v}" ${this.opts.turnSeconds === v ? 'selected' : ''}>${l}</option>`)
-                          .join('')}
-                      </select>
-                    </label>
-                    <label class="field">
-                      <span>Giới hạn ván nhanh</span>
-                      <select data-opt="timeLimitMin">
-                        ${[
-                          [0, 'Tắt (đến khi phá sản)'],
-                          [10, '10 phút'],
-                          [20, '20 phút'],
-                          [30, '30 phút'],
-                        ]
-                          .map(([v, l]) => `<option value="${v}" ${this.opts.timeLimitMin === v ? 'selected' : ''}>${l}</option>`)
-                          .join('')}
-                      </select>
-                    </label>
-                    <label class="row" style="font-size:12px;color:var(--text);cursor:pointer;padding-top:14px;">
-                      <input type="checkbox" data-opt="auction" ${this.opts.auction ? 'checked' : ''} />
-                      <span>Đấu giá khi không mua</span>
-                    </label>
-                  </div>`
-                : ''
-            }
-            <div class="row wrap" style="gap:8px;">
-              <button class="btn btn-primary btn-lg grow" data-act="create-online" ${this.busy ? 'disabled' : ''}>
-                <img class="ico-sm" src="/assets/emoji/key.png" alt="" />
-                Tạo phòng Online
-              </button>
-              <div class="row grow" style="gap:5px;">
-                <select data-in="botLevel" title="Độ khó Bot AI" style="height:36px;">
-                  <option value="easy" ${this.botLevel === 'easy' ? 'selected' : ''}>Dễ</option>
-                  <option value="normal" ${this.botLevel === 'normal' ? 'selected' : ''}>Thường</option>
-                  <option value="hard" ${this.botLevel === 'hard' ? 'selected' : ''}>Khó</option>
-                </select>
-                <button class="btn btn-emerald btn-lg grow" data-act="play-bot" ${this.busy ? 'disabled' : ''}>
-                  <img class="ico-sm" src="/assets/emoji/fire.png" alt="" />
-                  Đấu Bot AI
-                </button>
-              </div>
-            </div>
-          </div>
+          <button class="btn btn-primary btn-lg" style="width:100%;" data-act="create-online" ${this.busy ? 'disabled' : ''}>
+            ${kIcon('pawns', { dark: true })}
+            Tạo phòng chơi cùng bạn
+          </button>
 
-          <div class="section-box">
-            <label class="field">
-              <span>Vào phòng bằng mã hoặc đường dẫn <span class="mono">/r/CODE</span></span>
-              <div class="row">
-                <input class="grow" type="text" data-in="roomId" value="${esc(s.prefillRoomId)}" placeholder="VD: ABC123 hoặc dán link phòng" />
-                <button class="btn btn-lg" data-act="join-room" ${this.busy ? 'disabled' : ''}>Vào phòng</button>
-              </div>
-            </label>
-          </div>
+          <div class="divider-text">hoặc nhập mã phòng</div>
 
-          <div class="row-between muted" style="font-size:11px;">
-            <span>Chuột trái: xoay bàn • Cuộn: phóng to/nhỏ • Phím tắt: <span class="kbd">Space</span> tung xúc xắc</span>
-            <span>Tối đa 4 người / phòng</span>
+          <div class="row" style="gap:8px;">
+            <input class="grow" type="text" data-in="roomId" value="${esc(s.prefillRoomId)}" placeholder="Dán mã hoặc link phòng..." />
+            <button class="btn btn-emerald" data-act="join-room" ${this.busy ? 'disabled' : ''}>Vào bàn</button>
           </div>
         </div>
       </div>
     `;
 
+    this.bindSharedUtils();
     this.bindHomeEvents();
   }
 
   private updateHomeStatus(): void {
-    const el = this.root.querySelector('[data-home-status]');
+    const el = this.root.querySelector('[data-home-dot]');
     if (!el) return;
     const s = store.state;
-    el.innerHTML = s.connected
-      ? '<span class="badge badge-ok">● Đã kết nối</span>'
-      : s.connecting
-        ? '<span class="badge badge-warn">● Đang kết nối...</span>'
-        : '<span class="badge badge-err">● Mất kết nối</span>';
+    el.className = `status-dot ${s.connected ? 'ok' : s.connecting ? 'warn' : 'err'}`;
+  }
+
+  private bindSharedUtils(): void {
+    this.root.querySelector('[data-act="ultra"]')?.addEventListener('click', () => this.deps.onToggleUltra());
+    this.root.querySelector('[data-act="help"]')?.addEventListener('click', () => this.deps.onOpenHelp());
+    this.root.querySelector('[data-act="pop-audio"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.deps.sound.unlock();
+      store.togglePopover('audio');
+    });
+    if (store.state.openPopover === 'audio') {
+      bindAudioPopoverEvents(this.root, this.deps.sound);
+    }
   }
 
   private bindHomeEvents(): void {
     const q = <T extends HTMLElement>(sel: string) => this.root.querySelector<T>(sel);
 
-    q('[data-act="ultra"]')?.addEventListener('click', () => this.deps.onToggleUltra());
-    q('[data-act="mute"]')?.addEventListener('click', () => this.deps.onToggleMute());
-    q('[data-act="help"]')?.addEventListener('click', () => this.deps.onOpenHelp());
-
     q<HTMLInputElement>('[data-in="name"]')?.addEventListener('input', (e) => {
       store.savePrefs({ name: (e.target as HTMLInputElement).value });
     });
-    q<HTMLInputElement>('[data-in="seed"]')?.addEventListener('input', (e) => {
-      store.savePrefs({ seed: (e.target as HTMLInputElement).value });
-    });
+
     q<HTMLInputElement>('[data-in="roomId"]')?.addEventListener('input', (e) => {
       store.state.prefillRoomId = extractRoomIdInput((e.target as HTMLInputElement).value);
     });
@@ -244,9 +183,6 @@ export class HomeLobbyView {
         void this.doJoin();
       }
     });
-    q<HTMLSelectElement>('[data-in="botLevel"]')?.addEventListener('change', (e) => {
-      this.botLevel = (e.target as HTMLSelectElement).value as BotLevel;
-    });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-token]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -254,33 +190,17 @@ export class HomeLobbyView {
         store.savePrefs({ token: tok });
         this.root.querySelectorAll('[data-token]').forEach((b) => b.classList.remove('selected'));
         btn.classList.add('selected');
+        this.deps.sound.unlock();
         this.deps.sound.play('toggle');
       });
     });
 
-    q('[data-act="toggle-opts"]')?.addEventListener('click', () => {
-      this.showOptions = !this.showOptions;
-      this.renderHome();
-    });
-
-    this.root.querySelectorAll<HTMLElement>('[data-opt]').forEach((el) => {
-      el.addEventListener('change', () => {
-        const key = el.dataset.opt as keyof GameOptions;
-        if (key === 'auction') {
-          this.opts.auction = (el as HTMLInputElement).checked;
-        } else {
-          this.opts[key] = Number((el as HTMLSelectElement).value);
-        }
-      });
-    });
-
-    q('[data-act="create-online"]')?.addEventListener('click', () => void this.doCreate('online'));
-    q('[data-act="play-bot"]')?.addEventListener('click', () => void this.doCreate('bot'));
+    q('[data-act="create-online"]')?.addEventListener('click', () => void this.doCreate());
     q('[data-act="join-room"]')?.addEventListener('click', () => void this.doJoin());
-    q('[data-act="create-specific"]')?.addEventListener('click', () => void this.doCreate('online', store.state.prefillRoomId));
+    q('[data-act="create-specific"]')?.addEventListener('click', () => void this.doCreate(store.state.prefillRoomId));
   }
 
-  private async doCreate(mode: 'online' | 'bot', roomId?: string): Promise<void> {
+  private async doCreate(roomId?: string): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     this.deps.sound.unlock();
@@ -290,10 +210,6 @@ export class HomeLobbyView {
       name: s.prefName.trim() || undefined,
       token: s.prefToken,
       clientSeedPart: s.prefSeed.trim() || undefined,
-      options: this.opts,
-      mode,
-      botLevel: this.botLevel,
-      autoStart: mode === 'bot',
     });
     this.busy = false;
     if (!res.ok) {
@@ -307,10 +223,9 @@ export class HomeLobbyView {
 
   private async doJoin(): Promise<void> {
     if (this.busy) return;
-    const raw = store.state.prefillRoomId;
-    const roomId = extractRoomIdInput(raw);
+    const roomId = extractRoomIdInput(store.state.prefillRoomId);
     if (roomId.length < 3) {
-      store.toast('Vui lòng nhập mã phòng hợp lệ (3–16 ký tự)', 'warn');
+      store.toast('Nhập mã phòng hợp lệ (3–16 ký tự)', 'warn');
       return;
     }
     this.busy = true;
@@ -334,6 +249,7 @@ export class HomeLobbyView {
 
   // ============================================================== LOBBY
   private renderLobby(snap: RoomSnapshot): void {
+    const s = store.state;
     const myId = store.myPlayerId();
     const isHost = store.isHost();
     const isSpec = store.isSpectator();
@@ -341,227 +257,304 @@ export class HomeLobbyView {
     const shareUrl = `${window.location.origin}/r/${snap.roomId}`;
     const takenByOthers = new Set(snap.seats.filter((seat) => seat.id !== myId).map((seat) => seat.token));
     const canStart = isHost && snap.seats.length >= 2;
+    const show4 = s.expandLobby4 || snap.seats.length > 2;
 
-    // Bảo toàn input chat nếu người dùng đang gõ
-    const activeEl = document.activeElement as HTMLInputElement | null;
-    const preserveChatVal = activeEl?.dataset.lobbyChat === '1' ? activeEl.value : null;
+    const active = document.activeElement as HTMLInputElement | null;
+    const focusedData =
+      active?.dataset.in === 'myName'
+        ? { kind: 'myName' as const, val: active.value, pos: active.selectionStart ?? active.value.length }
+        : active?.dataset.in === 'mySeed'
+          ? { kind: 'mySeed' as const, val: active.value, pos: active.selectionStart ?? active.value.length }
+          : active?.dataset.lobbyChat === '1'
+            ? { kind: 'lobbyChat' as const, val: active.value, pos: active.selectionStart ?? active.value.length }
+            : null;
+    if (focusedData?.kind === 'lobbyChat') this.lastChatDraft = focusedData.val;
 
-    this.root.innerHTML = `
-      <div class="home-top-utils">
-        <button class="btn btn-sm ${store.state.ultraLight ? 'ultra-on' : ''}" data-act="ultra">
-          ⚡ Siêu nhẹ: ${store.state.ultraLight ? 'BẬT' : 'TẮT'}
-        </button>
-        <button class="btn btn-sm" data-act="mute">
-          ${store.state.muted ? '🔇 Tắt tiếng' : '🔊 Âm thanh'}
+    const renderSeat = (seat: RoomSnapshot['seats'][number]) => {
+      const m = TOKEN_META[seat.token];
+      return `
+        <div class="player-slot ${seat.id === myId ? 'me' : ''} ${seat.ready ? 'ready' : ''}">
+          <div style="width:60px;height:60px;border-radius:18px;background:${m.bg};border:2.5px solid #3d2e22;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 0 ${m.edge};">
+            ${animalAvatarSvg(seat.token, 48)}
+          </div>
+          <div class="slot-name ellipsis">${esc(seat.name)}</div>
+          <div class="slot-car">${TOKEN_NAMES[seat.token]}</div>
+          <div class="row wrap" style="justify-content:center;gap:5px;">
+            ${seat.isHost ? `<span class="badge badge-gold">${kIcon('crown_a', { dark: true, cls: 'k-ico-sm' })} Chủ bàn</span>` : ''}
+            ${seat.ready ? `<span class="badge badge-ok">Sẵn sàng!</span>` : `<span class="badge">Đang chuẩn bị</span>`}
+            ${!seat.connected ? `<span class="badge badge-err">Offline</span>` : ''}
+          </div>
+        </div>
+      `;
+    };
+
+    const renderEmptySeat = (label: string) => `
+      <div class="player-slot empty">
+        <div style="font-size:26px;font-weight:800;color:#a89173;">?</div>
+        <div style="font-weight:800;color:var(--ink-soft);font-size:14.5px;">${esc(label)}</div>
+        <button class="btn btn-sm btn-soft" data-act="copy-link">
+          ${kIcon('share2', { dark: true, cls: 'k-ico-sm' })}
+          Mời bạn vào bàn
         </button>
       </div>
-      <div class="screen-center">
-        <div class="lobby-card col" style="gap:10px;">
-          <div class="row-between wrap">
-            <div class="row">
-              <img class="ico-lg" src="/assets/emoji/game_die.png" alt="" />
-              <div>
-                <h2 style="margin:0;font-size:18px;font-weight:800;">Phòng chờ <span class="mono text-accent">${esc(snap.roomId)}</span></h2>
-                <span class="muted" style="font-size:11.5px;">${isSpec ? 'Bạn đang xem phòng (khán giả)' : 'Gửi link bên dưới để mời bạn chơi 1v1 hoặc thêm Bot AI'}</span>
-              </div>
+    `;
+
+    const arenaHtml = show4
+      ? `<div class="duel-arena grid-4">
+          ${snap.seats.map(renderSeat).join('')}
+          ${Array.from({ length: Math.max(0, 4 - snap.seats.length) })
+            .map((_, i) => renderEmptySeat(`Ghế trống #${snap.seats.length + i + 1}`))
+            .join('')}
+        </div>`
+      : `<div class="duel-arena">
+          ${snap.seats[0] ? renderSeat(snap.seats[0]) : renderEmptySeat('Chờ người chơi 1')}
+          <div class="vs-badge">VS</div>
+          ${snap.seats[1] ? renderSeat(snap.seats[1]) : renderEmptySeat('Rủ đối thủ vào ngay!')}
+        </div>`;
+
+    const settingsPopover =
+      s.openPopover === 'settings'
+        ? `<div class="lobby-pop" data-popover-box="settings">
+            <div class="popover-head">
+              <strong>Cài đặt bàn chơi</strong>
+              <button class="btn-icon-sm" data-pop-close>${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
             </div>
-            <button class="btn btn-sm btn-danger" data-act="leave">Rời phòng</button>
-          </div>
-
-          <div class="room-link-bar">
-            <span class="muted" style="font-size:11px;font-weight:700;">LINK PHÒNG</span>
-            <span class="mono grow ellipsis" style="font-size:12px;color:#fde68a;">${esc(shareUrl)}</span>
-            <button class="btn btn-sm btn-primary" data-act="copy-link">📋 Sao chép link</button>
-          </div>
-
-          <div class="lobby-grid">
-            <div class="col" style="gap:8px;">
-              <div class="row-between">
-                <span style="font-weight:700;">Người chơi (${snap.seats.length}/4)</span>
-                ${
-                  isHost && snap.seats.length < 4
-                    ? `<div class="row" style="gap:4px;">
-                        <select data-in="addBotLevel" style="padding:3px 6px;font-size:11.5px;">
-                          <option value="easy" ${this.botLevel === 'easy' ? 'selected' : ''}>Bot Dễ</option>
-                          <option value="normal" ${this.botLevel === 'normal' ? 'selected' : ''}>Bot Thường</option>
-                          <option value="hard" ${this.botLevel === 'hard' ? 'selected' : ''}>Bot Khó</option>
-                        </select>
-                        <button class="btn btn-xs btn-emerald" data-act="add-bot">+ Thêm Bot AI</button>
-                      </div>`
-                    : ''
-                }
-              </div>
-
-              <div class="col" style="gap:6px;">
-                ${snap.seats
-                  .map(
-                    (seat) => `
-                    <div class="seat-card">
-                      <span class="seat-dot" style="background:${esc(seat.color)};"></span>
-                      <div class="grow" style="min-width:0;">
-                        <div class="row" style="gap:5px;flex-wrap:wrap;">
-                          <strong class="ellipsis">${esc(seat.name)}</strong>
-                          ${seat.isHost ? '<span class="badge badge-gold">Chủ phòng</span>' : ''}
-                          ${seat.isBot ? `<span class="badge badge-bot">AI • ${botLevelLabel(seat.botLevel)}</span>` : ''}
-                          ${seat.id === myId ? '<span class="badge">Bạn</span>' : ''}
-                          ${!seat.connected ? '<span class="badge badge-err">Mất kết nối</span>' : ''}
-                        </div>
-                        <div class="muted" style="font-size:11px;">Xe: ${TOKEN_NAMES[seat.token]} • Seed: <span class="mono">${esc(seat.clientSeedPart.slice(0, 14))}</span></div>
-                      </div>
-                      ${seat.ready ? '<span class="badge badge-ok">Sẵn sàng</span>' : '<span class="badge">Đang chờ</span>'}
-                      ${
-                        isHost && seat.isBot
-                          ? `<button class="btn btn-xs btn-danger" data-remove-bot="${esc(seat.id)}" title="Xoá Bot">✕</button>`
-                          : ''
-                      }
-                    </div>`,
-                  )
-                  .join('')}
-                ${Array.from({ length: Math.max(0, 4 - snap.seats.length) })
-                  .map(() => `<div class="seat-card seat-empty">Ghế trống – mời bạn bè qua link /r/${esc(snap.roomId)}</div>`)
-                  .join('')}
-              </div>
-
-              ${
-                me
-                  ? `<div class="section-box col" style="gap:7px;">
-                      <div class="options-grid" style="grid-template-columns:1.2fr 1fr;">
-                        <label class="field">
-                          <span>Tên của bạn</span>
-                          <div class="row" style="gap:4px;">
-                            <input class="grow" type="text" maxlength="20" data-in="myName" value="${esc(me.name)}" />
-                            <button class="btn btn-xs" data-act="save-name">Lưu</button>
-                          </div>
-                        </label>
-                        <label class="field">
-                          <span>Client Seed</span>
-                          <div class="row" style="gap:4px;">
-                            <input class="grow" type="text" maxlength="32" data-in="mySeed" value="${esc(me.clientSeedPart)}" />
-                            <button class="btn btn-xs" data-act="save-seed">Lưu</button>
-                          </div>
-                        </label>
-                      </div>
-                      <div class="token-grid">
-                        ${TOKENS.map((t) => {
-                          const taken = takenByOthers.has(t);
-                          return `<button type="button" class="token-btn ${me.token === t ? 'selected' : ''}" data-pick-token="${t}" ${taken ? 'disabled' : ''}>
-                            <img class="ico-sm" src="/assets/emoji/automobile.png" alt="" />
-                            <span>${TOKEN_NAMES[t]}</span>
-                          </button>`;
-                        }).join('')}
-                      </div>
-                    </div>`
-                  : ''
-              }
-            </div>
-
-            <div class="col" style="gap:8px;">
-              <div class="section-box col" style="gap:6px;">
-                <span style="font-weight:700;">Cài đặt phòng ${isHost ? '' : '<span class="muted" style="font-weight:400;">(chỉ chủ phòng sửa)</span>'}</span>
-                <div class="options-grid">
-                  <label class="field">
-                    <span>Tiền khởi đầu</span>
-                    <select data-lopt="startMoney" ${isHost ? '' : 'disabled'}>
-                      ${[1000, 1500, 2000, 2500, 3000]
-                        .map((v) => `<option value="${v}" ${snap.options.startMoney === v ? 'selected' : ''}>${v.toLocaleString('vi-VN')}K</option>`)
-                        .join('')}
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>Thời gian lượt</span>
-                    <select data-lopt="turnSeconds" ${isHost ? '' : 'disabled'}>
-                      ${[
-                        [30, '30 giây'],
-                        [45, '45 giây'],
-                        [60, '60 giây'],
-                        [90, '90 giây'],
-                        [0, 'Không giới hạn'],
-                      ]
-                        .map(([v, l]) => `<option value="${v}" ${snap.options.turnSeconds === v ? 'selected' : ''}>${l}</option>`)
-                        .join('')}
-                    </select>
-                  </label>
-                  <label class="field">
-                    <span>Ván nhanh</span>
-                    <select data-lopt="timeLimitMin" ${isHost ? '' : 'disabled'}>
-                      ${[
-                        [0, 'Tắt'],
-                        [10, '10 phút'],
-                        [20, '20 phút'],
-                        [30, '30 phút'],
-                      ]
-                        .map(([v, l]) => `<option value="${v}" ${snap.options.timeLimitMin === v ? 'selected' : ''}>${l}</option>`)
-                        .join('')}
-                    </select>
-                  </label>
-                  <label class="row" style="font-size:12px;padding-top:14px;cursor:pointer;">
-                    <input type="checkbox" data-lopt="auction" ${snap.options.auction ? 'checked' : ''} ${isHost ? '' : 'disabled'} />
-                    <span>Đấu giá</span>
-                  </label>
-                </div>
-              </div>
-
-              <div class="section-box col" style="gap:6px;flex:1;min-height:130px;">
-                <span style="font-weight:700;">Trò chuyện phòng</span>
-                <div class="col" style="gap:4px;max-height:120px;overflow-y:auto;" data-lobby-chat-list>
-                  ${
-                    snap.chat.length === 0
-                      ? '<span class="muted" style="font-size:11.5px;">Chưa có tin nhắn. Chào nhau một câu nhé!</span>'
-                      : snap.chat
-                          .slice(-15)
-                          .map(
-                            (m) => `<div style="font-size:11.5px;">
-                              <strong style="color:${esc(m.color)}">${esc(m.fromName)}:</strong>
-                              ${m.emote ? `<img class="ico" src="/assets/emoji/${esc(m.emote)}.png" alt="" />` : esc(m.text)}
-                            </div>`,
-                          )
-                          .join('')
-                  }
-                </div>
-                <div class="quick-chips">
-                  ${QUICK_CHATS.slice(0, 3)
-                    .map((t) => `<button type="button" class="chip" data-lobby-quick="${esc(t)}">${esc(t)}</button>`)
+            ${!isHost ? '<div class="muted" style="font-size:12px;">Chỉ chủ bàn mới chỉnh được.</div>' : ''}
+            <div class="options-grid-2">
+              <label class="field">
+                <span>Tiền khởi đầu</span>
+                <select data-lopt="startMoney" ${isHost ? '' : 'disabled'}>
+                  ${[1000, 1500, 2000, 2500, 3000]
+                    .map((v) => `<option value="${v}" ${snap.options.startMoney === v ? 'selected' : ''}>${v.toLocaleString('vi-VN')}K</option>`)
                     .join('')}
-                </div>
-                <div class="row" style="gap:4px;">
-                  <input class="grow" type="text" maxlength="120" data-lobby-chat="1" placeholder="Nhắn tin..." value="${esc(preserveChatVal ?? '')}" />
-                  <button class="btn btn-sm" data-act="lobby-send-chat">Gửi</button>
-                </div>
-              </div>
+                </select>
+              </label>
+              <label class="field">
+                <span>Thời gian lượt</span>
+                <select data-lopt="turnSeconds" ${isHost ? '' : 'disabled'}>
+                  ${[
+                    [30, '30 giây'],
+                    [45, '45 giây'],
+                    [60, '60 giây'],
+                    [90, '90 giây'],
+                    [0, 'Thoải mái'],
+                  ]
+                    .map(([v, l]) => `<option value="${v}" ${snap.options.turnSeconds === v ? 'selected' : ''}>${l}</option>`)
+                    .join('')}
+                </select>
+              </label>
+              <label class="field">
+                <span>Ván nhanh</span>
+                <select data-lopt="timeLimitMin" ${isHost ? '' : 'disabled'}>
+                  ${[
+                    [0, 'Tắt'],
+                    [10, '10 phút'],
+                    [20, '20 phút'],
+                    [30, '30 phút'],
+                  ]
+                    .map(([v, l]) => `<option value="${v}" ${snap.options.timeLimitMin === v ? 'selected' : ''}>${l}</option>`)
+                    .join('')}
+                </select>
+              </label>
+              <label class="row" style="font-size:13px;font-weight:800;padding-top:20px;cursor:pointer;gap:6px;">
+                <input type="checkbox" data-lopt="auction" ${snap.options.auction ? 'checked' : ''} ${isHost ? '' : 'disabled'} style="width:17px;height:17px;accent-color:var(--mint);" />
+                <span>Đấu giá</span>
+              </label>
+            </div>
+          </div>`
+        : '';
 
+    const fairPopover =
+      s.openPopover === 'fairLobby'
+        ? `<div class="lobby-pop" data-popover-box="fairLobby">
+            <div class="popover-head">
               <div class="row" style="gap:6px;">
-                ${
-                  me
-                    ? `<button class="btn btn-lg ${me.ready ? '' : 'btn-emerald'} grow" data-act="toggle-ready">
-                        ${me.ready ? 'Huỷ sẵn sàng' : '✓ Sẵn sàng'}
-                      </button>`
-                    : ''
-                }
-                ${
-                  isHost
-                    ? `<button class="btn btn-primary btn-lg grow" data-act="start-game" ${canStart ? '' : 'disabled'} title="${canStart ? '' : 'Cần ít nhất 2 người chơi hoặc thêm Bot AI'}">
-                        ▶ Bắt đầu ván đấu
-                      </button>`
-                    : ''
-                }
+                ${kIcon('dice_shield', { dark: true })}
+                <strong>Minh bạch (Fair)</strong>
               </div>
+              <button class="btn-icon-sm" data-pop-close>${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+            </div>
+            <div class="muted" style="font-size:12px;">
+              Mọi lượt xí ngầu đều được khoá bằng HMAC-SHA256 trước khi tung. Hết ván có thể kiểm chứng 100%.
+            </div>
+            ${
+              me
+                ? `<label class="field">
+                    <span>Client Seed (tự lưu)</span>
+                    <input type="text" maxlength="32" data-in="mySeed" value="${esc(focusedData?.kind === 'mySeed' ? focusedData.val : me.clientSeedPart)}" placeholder="Tự động sinh ngẫu nhiên" />
+                  </label>`
+                : ''
+            }
+          </div>`
+        : '';
+
+    const chatDrawer =
+      s.drawerTab === 'chat'
+        ? `<aside class="right-drawer">
+            <div class="drawer-head">
+              <strong style="font-family:var(--font-head);font-size:16px;">Trò chuyện</strong>
+              <button class="btn-icon-sm" data-drawer-close>${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+            </div>
+            <div class="drawer-body" data-lobby-chat-scroll>
               ${
-                isHost && !canStart
-                  ? '<span class="muted" style="font-size:11px;text-align:right;">Cần ít nhất 2 người chơi (mời bạn qua link hoặc bấm + Thêm Bot AI).</span>'
-                  : ''
+                snap.chat.length === 0
+                  ? '<div class="muted" style="font-size:12.5px;text-align:center;margin-top:20px;">Chào nhau một câu trước khi tung xí ngầu nào!</div>'
+                  : snap.chat
+                      .slice(-30)
+                      .map(
+                        (m) => `<div class="chat-msg">
+                          <span class="chat-name" style="color:${esc(m.color)}">${esc(m.fromName)}:</span>
+                          ${m.emote ? `<img class="chat-emote" src="/assets/emoji/${esc(m.emote)}.png" alt="" />` : esc(m.text)}
+                        </div>`,
+                      )
+                      .join('')
               }
             </div>
+            ${
+              !isSpec
+                ? `<div class="drawer-foot">
+                    <div class="emote-row">
+                      ${EMOTE_KEYS.slice(0, 6)
+                        .map(
+                          (ek) => `<button type="button" class="emote-btn" data-lobby-emote="${ek}">
+                            <img class="ico" src="/assets/emoji/${ek}.png" alt="" />
+                          </button>`,
+                        )
+                        .join('')}
+                    </div>
+                    <div class="quick-chips">
+                      ${QUICK_CHATS.slice(0, 3)
+                        .map((t) => `<button type="button" class="quick-chip" data-lobby-quick="${esc(t)}">${esc(t)}</button>`)
+                        .join('')}
+                    </div>
+                    <div class="row" style="gap:6px;">
+                      <input class="grow" type="text" maxlength="120" data-lobby-chat="1" placeholder="Nhắn tin..." value="${esc(this.lastChatDraft)}" />
+                      <button class="btn btn-sm btn-primary" data-act="lobby-send-chat">Gửi</button>
+                    </div>
+                  </div>`
+                : ''
+            }
+          </aside>`
+        : '';
+
+    this.root.innerHTML = `
+      ${this.renderTopUtils()}
+      ${chatDrawer}
+      <div class="screen-center">
+        <div class="card-panel lobby-card">
+          <div class="lobby-head">
+            <div class="row" style="gap:8px;flex-wrap:wrap;">
+              <div class="room-code-pill">
+                <span class="mono">${esc(snap.roomId)}</span>
+                <button class="btn btn-xs btn-primary" data-act="copy-link">
+                  ${kIcon('share2', { dark: true, cls: 'k-ico-sm' })}
+                  Copy link
+                </button>
+              </div>
+              <span class="chip-pill">${esc(summarizeOptions(snap.options))}</span>
+            </div>
+
+            <div class="row" style="gap:6px;">
+              <div class="lobby-pop-anchor">
+                <button class="btn-icon ${s.openPopover === 'settings' ? 'active' : ''}" data-act="pop-settings" title="Cài đặt bàn chơi">
+                  ${kIcon('gear', { dark: true })}
+                </button>
+                ${settingsPopover}
+              </div>
+              <div class="lobby-pop-anchor">
+                <button class="btn-icon ${s.openPopover === 'fairLobby' ? 'active' : ''}" data-act="pop-fair" title="Minh bạch (Provably Fair)">
+                  ${kIcon('shield', { dark: true })}
+                </button>
+                ${fairPopover}
+              </div>
+              <button class="btn-icon ${s.drawerTab === 'chat' ? 'active' : ''}" data-act="toggle-chat" title="Trò chuyện">
+                ${chatSvg()}
+                ${s.unreadChat > 0 ? `<span class="notif-dot">${s.unreadChat}</span>` : ''}
+              </button>
+              <button class="btn-icon" data-act="leave" title="Rời phòng">
+                ${kIcon('exit', { dark: true })}
+              </button>
+            </div>
+          </div>
+
+          ${arenaHtml}
+
+          <div class="row-between" style="margin-top:-6px;">
+            <span class="muted" style="font-size:12px;font-weight:700;">
+              ${isSpec ? 'Bạn đang xem (khán giả)' : snap.seats.length < 2 ? 'Chép link gửi bạn mở lên là vào ngay!' : `${snap.seats.filter((seat) => seat.ready).length}/${snap.seats.length} người đã sẵn sàng`}
+            </span>
+            ${
+              snap.seats.length <= 2
+                ? `<button class="btn btn-xs btn-soft" data-act="toggle-4">${show4 ? 'Thu gọn 1v1' : '+ Mở 4 người'}</button>`
+                : ''
+            }
+          </div>
+
+          ${
+            me
+              ? `<div class="lobby-customize">
+                  <input type="text" maxlength="20" data-in="myName" value="${esc(focusedData?.kind === 'myName' ? focusedData.val : me.name)}" placeholder="Tên của bạn" />
+                  <div class="token-cards">
+                    ${TOKENS.map((t) => {
+                      const m = TOKEN_META[t];
+                      const taken = takenByOthers.has(t);
+                      return `<button
+                        type="button"
+                        class="token-card ${me.token === t ? 'selected' : ''}"
+                        data-pick-token="${t}"
+                        style="--tok-bg:${m.bg};--tok-edge:${m.edge};padding:5px 3px;"
+                        ${taken ? 'disabled title="Bạn khác chọn rồi"' : ''}
+                      >
+                        ${animalAvatarSvg(t, 30)}
+                        <span>${m.label}</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                </div>`
+              : ''
+          }
+
+          <div class="row" style="gap:10px;">
+            ${
+              me
+                ? `<button class="btn btn-lg ${me.ready ? 'btn-soft' : 'btn-emerald'} grow" data-act="toggle-ready">
+                    ${me.ready ? 'Huỷ sẵn sàng' : 'Sẵn sàng!'}
+                  </button>`
+                : ''
+            }
+            ${
+              isHost
+                ? `<button class="btn btn-lg btn-primary grow" data-act="start-game" ${canStart ? '' : 'disabled title="Cần ít nhất 2 người chơi"'}>
+                    Bắt đầu chơi!
+                  </button>`
+                : ''
+            }
           </div>
         </div>
       </div>
     `;
 
+    this.bindSharedUtils();
     this.bindLobbyEvents(snap, shareUrl, me?.ready ?? false);
-    if (preserveChatVal !== null) {
-      const inp = this.root.querySelector<HTMLInputElement>('[data-lobby-chat="1"]');
-      if (inp) {
-        inp.focus();
-        inp.setSelectionRange(inp.value.length, inp.value.length);
+
+    const chatList = this.root.querySelector<HTMLElement>('[data-lobby-chat-scroll]');
+    if (chatList) chatList.scrollTop = chatList.scrollHeight;
+
+    if (focusedData) {
+      const sel =
+        focusedData.kind === 'myName'
+          ? '[data-in="myName"]'
+          : focusedData.kind === 'mySeed'
+            ? '[data-in="mySeed"]'
+            : '[data-lobby-chat="1"]';
+      const el = this.root.querySelector<HTMLInputElement>(sel);
+      if (el) {
+        el.focus();
+        try {
+          el.setSelectionRange(focusedData.pos, focusedData.pos);
+        } catch {
+          // ignore
+        }
       }
     }
   }
@@ -569,51 +562,81 @@ export class HomeLobbyView {
   private bindLobbyEvents(snap: RoomSnapshot, shareUrl: string, myReady: boolean): void {
     const q = <T extends HTMLElement>(sel: string) => this.root.querySelector<T>(sel);
 
-    q('[data-act="ultra"]')?.addEventListener('click', () => this.deps.onToggleUltra());
-    q('[data-act="mute"]')?.addEventListener('click', () => this.deps.onToggleMute());
-    q('[data-act="leave"]')?.addEventListener('click', () => void this.deps.net.leaveRoom());
-
-    q('[data-act="copy-link"]')?.addEventListener('click', () => {
-      void copyText(shareUrl).then((ok) => {
-        store.toast(ok ? `Đã sao chép link phòng ${snap.roomId}!` : 'Không thể sao chép tự động, hãy copy thủ công', ok ? 'ok' : 'warn');
-      });
+    q('[data-act="leave"]')?.addEventListener('click', () => {
+      store.closePopover();
+      store.closeDrawer();
+      void this.deps.net.leaveRoom();
     });
 
-    q<HTMLSelectElement>('[data-in="addBotLevel"]')?.addEventListener('change', (e) => {
-      this.botLevel = (e.target as HTMLSelectElement).value as BotLevel;
-    });
-    q('[data-act="add-bot"]')?.addEventListener('click', () => {
-      void this.deps.net.addBot({ level: this.botLevel }).then((r) => {
-        if (!r.ok) store.toast(r.error, 'err');
-        else this.deps.sound.play('toggle');
-      });
-    });
-
-    this.root.querySelectorAll<HTMLButtonElement>('[data-remove-bot]').forEach((btn) => {
+    this.root.querySelectorAll('[data-act="copy-link"]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        void this.deps.net.removeBot(btn.dataset.removeBot);
+        void copyText(shareUrl).then((ok) => {
+          store.toast(ok ? 'Đã chép link, gửi bạn ngay!' : 'Không chép được, hãy copy thủ công', ok ? 'ok' : 'warn');
+        });
       });
     });
 
-    q('[data-act="save-name"]')?.addEventListener('click', () => {
-      const val = q<HTMLInputElement>('[data-in="myName"]')?.value.trim();
-      if (!val) return;
-      store.savePrefs({ name: val });
-      void this.deps.net.updatePlayer({ name: val }).then((r) => {
-        if (r.ok) store.toast('Đã đổi tên', 'ok');
-        else store.toast(r.error, 'err');
-      });
+    q('[data-act="pop-settings"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.togglePopover('settings');
+    });
+    q('[data-act="pop-fair"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.togglePopover('fairLobby');
+    });
+    q('[data-pop-close]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.closePopover();
+    });
+    q('[data-act="toggle-chat"]')?.addEventListener('click', () => store.setDrawerTab('chat'));
+    q('[data-drawer-close]')?.addEventListener('click', () => store.closeDrawer());
+    q('[data-act="toggle-4"]')?.addEventListener('click', () => {
+      store.state.expandLobby4 = !store.state.expandLobby4;
+      this.renderLobby(snap);
     });
 
-    q('[data-act="save-seed"]')?.addEventListener('click', () => {
-      const val = q<HTMLInputElement>('[data-in="mySeed"]')?.value.trim();
-      if (!val) return;
-      store.savePrefs({ seed: val });
-      void this.deps.net.updatePlayer({ clientSeedPart: val }).then((r) => {
-        if (r.ok) store.toast('Đã cập nhật Client Seed', 'ok');
-        else store.toast(r.error, 'err');
+    const nameInput = q<HTMLInputElement>('[data-in="myName"]');
+    if (nameInput) {
+      const commitName = () => {
+        const val = nameInput.value.trim();
+        if (!val) return;
+        store.savePrefs({ name: val });
+        void this.deps.net.updatePlayer({ name: val });
+      };
+      nameInput.addEventListener('input', () => {
+        store.savePrefs({ name: nameInput.value });
+        if (this.nameDebounce !== null) window.clearTimeout(this.nameDebounce);
+        this.nameDebounce = window.setTimeout(commitName, 450);
       });
-    });
+      nameInput.addEventListener('blur', () => {
+        if (this.nameDebounce !== null) {
+          window.clearTimeout(this.nameDebounce);
+          this.nameDebounce = null;
+        }
+        commitName();
+      });
+    }
+
+    const seedInput = q<HTMLInputElement>('[data-in="mySeed"]');
+    if (seedInput) {
+      const commitSeed = () => {
+        const val = seedInput.value.trim();
+        store.savePrefs({ seed: val });
+        if (val) void this.deps.net.updatePlayer({ clientSeedPart: val });
+      };
+      seedInput.addEventListener('input', () => {
+        store.savePrefs({ seed: seedInput.value });
+        if (this.seedDebounce !== null) window.clearTimeout(this.seedDebounce);
+        this.seedDebounce = window.setTimeout(commitSeed, 500);
+      });
+      seedInput.addEventListener('blur', () => {
+        if (this.seedDebounce !== null) {
+          window.clearTimeout(this.seedDebounce);
+          this.seedDebounce = null;
+        }
+        commitSeed();
+      });
+    }
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-pick-token]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -640,10 +663,13 @@ export class HomeLobbyView {
     });
 
     q('[data-act="toggle-ready"]')?.addEventListener('click', () => {
+      this.deps.sound.unlock();
+      this.deps.sound.play('toggle');
       void this.deps.net.updatePlayer({ ready: !myReady });
     });
 
     q('[data-act="start-game"]')?.addEventListener('click', () => {
+      this.deps.sound.unlock();
       void this.deps.net.startGame().then((r) => {
         if (!r.ok) store.toast(r.error, 'err');
       });
@@ -653,6 +679,7 @@ export class HomeLobbyView {
       const inp = q<HTMLInputElement>('[data-lobby-chat="1"]');
       const text = inp?.value.trim();
       if (!text) return;
+      this.lastChatDraft = '';
       inp!.value = '';
       void this.deps.net.sendChat({ text }).then((r) => {
         if (!r.ok) store.toast(r.error, 'err');
@@ -668,6 +695,11 @@ export class HomeLobbyView {
     this.root.querySelectorAll<HTMLButtonElement>('[data-lobby-quick]').forEach((btn) => {
       btn.addEventListener('click', () => {
         void this.deps.net.sendChat({ text: btn.dataset.lobbyQuick });
+      });
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-lobby-emote]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        void this.deps.net.sendChat({ emote: btn.dataset.lobbyEmote });
       });
     });
   }

@@ -1,7 +1,11 @@
 import './styles.css';
-import { currentPlayer, getPlayer } from '../../shared/engine';
+import { BOARD, GROUP_COLORS, formatMoney, isOwnable } from '../../shared/board';
+import { currentPlayer, getPlayer, rentFor } from '../../shared/engine';
 import type { RoomSnapshot } from '../../shared/protocol';
+import type { GameState } from '../../shared/types';
+import { FxManager } from './fx';
 import { NetClient } from './net';
+import { PacingController } from './pacing';
 import { BoardScene } from './scene/boardScene';
 import { SoundManager } from './sound';
 import { loadRoomSessionToken, parseRoomIdFromPath, store, type CameraPreset } from './state';
@@ -16,37 +20,118 @@ if (!app) throw new Error('Missing #app root element');
 app.innerHTML = `
   <div class="canvas-layer" id="canvas-layer"></div>
   <div class="ui-root" id="ui-root"></div>
+  <div class="hover-tip-layer" id="hover-tip-layer"></div>
+  <div class="speech-3d-layer" id="speech-3d-layer"></div>
+  <div class="fx-layer" id="fx-layer"></div>
   <div class="modal-root" id="modal-root"></div>
   <div class="toast-layer" id="toast-layer"></div>
 `;
 
 const canvasLayer = document.getElementById('canvas-layer')!;
 const uiRoot = document.getElementById('ui-root')!;
+const hoverTipLayer = document.getElementById('hover-tip-layer')!;
+const speech3dLayer = document.getElementById('speech-3d-layer')!;
+const fxLayer = document.getElementById('fx-layer')!;
 const modalRoot = document.getElementById('modal-root')!;
 const toastLayer = document.getElementById('toast-layer')!;
 
-const sound = new SoundManager();
+const sound = new SoundManager(
+  {
+    sfxEnabled: store.state.sfxEnabled,
+    sfxVolume: store.state.sfxVolume,
+    bgmEnabled: store.state.bgmEnabled,
+    bgmVolume: store.state.bgmVolume,
+  },
+  (status) => store.setBgmStatus(status),
+);
 
-const boardScene = new BoardScene(canvasLayer, store.state.ultraLight, (cellIndex) => {
-  if (store.state.snapshot?.game) {
-    store.setSelectedCell(cellIndex);
-    sound.play('toggle');
-  }
-});
+const fx = new FxManager(fxLayer);
+
+const boardScene = new BoardScene(
+  canvasLayer,
+  store.state.ultraLight,
+  (cellIndex) => {
+    if (store.state.snapshot?.game) {
+      store.setSelectedCell(cellIndex);
+      sound.play('toggle');
+    }
+  },
+  (hoverInfo) => {
+    store.setHoveredCell(hoverInfo);
+  },
+);
 
 let lastUiScreen: 'home' | 'lobby' | 'game' = 'home';
+let workingGameOverlay: GameState | null = null;
+
+function commitSnapshot(snapshot: RoomSnapshot): void {
+  const prevStatus = store.state.snapshot?.status;
+  workingGameOverlay = null;
+  store.state.snapshot = snapshot;
+
+  const inGame = snapshot.status === 'playing' || snapshot.status === 'finished';
+  boardScene.setLobbyMode(!inGame);
+  boardScene.syncState(snapshot.game);
+  boardScene.setSelectedCell(inGame ? store.state.selectedCell : null);
+  if (!inGame) hoverTipLayer.innerHTML = '';
+
+  if (prevStatus === 'finished' && snapshot.status === 'lobby') {
+    store.state.modal = null;
+    store.state.selectedCell = null;
+    store.state.cardBanner = null;
+    store.state.turnBanner = null;
+    store.state.drawerTab = null;
+    store.state.gameOverOpenedFor = null;
+  }
+
+  if (prevStatus !== 'playing' && snapshot.status === 'playing') {
+    store.state.openPopover = null;
+    store.state.drawerTab = null;
+    store.state.unreadChat = 0;
+  }
+
+  if (
+    snapshot.status === 'finished' &&
+    snapshot.game &&
+    store.state.gameOverOpenedFor !== snapshot.game.startedAt
+  ) {
+    store.state.gameOverOpenedFor = snapshot.game.startedAt;
+    store.state.modal = 'gameover';
+    store.emit('modal');
+  }
+
+  store.emit('all');
+}
+
+const pacing = new PacingController(
+  boardScene,
+  sound,
+  fx,
+  commitSnapshot,
+  (workingGame) => {
+    workingGameOverlay = workingGame;
+    store.emit('hud');
+  },
+);
 
 function handleToggleUltra(): void {
   const next = !store.state.ultraLight;
   store.setUltraLight(next);
   boardScene.setUltraLight(next);
   sound.play('toggle');
-  store.toast(next ? 'Đã bật Chế độ Siêu nhẹ (tối ưu GPU laptop)' : 'Đã tắt Chế độ Siêu nhẹ', 'info', 2200);
+  store.toast(next ? 'Đã bật Chế độ Siêu nhẹ' : 'Đã tắt Chế độ Siêu nhẹ', 'info', 2000);
 }
 
-function handleToggleMute(): void {
-  store.setMuted(!store.state.muted);
-  if (!store.state.muted) sound.play('toggle');
+function handleQuickMute(): void {
+  const next = sound.toggleQuickMute();
+  store.setAudio(next);
+  sound.applyPrefs({
+    sfxEnabled: store.state.sfxEnabled,
+    sfxVolume: store.state.sfxVolume,
+    bgmEnabled: store.state.bgmEnabled,
+    bgmVolume: store.state.bgmVolume,
+  });
+  store.toast(next.sfxEnabled || next.bgmEnabled ? 'Đã bật lại âm thanh' : 'Đã tắt âm thanh', 'info', 1600);
 }
 
 function handleCameraPreset(preset: CameraPreset): void {
@@ -62,59 +147,9 @@ function handleResetCamera(): void {
 }
 
 const net = new NetClient({
-  onState: (snapshot: RoomSnapshot) => {
-    const prevStatus = store.state.snapshot?.status;
-    store.state.snapshot = snapshot;
-
-    // Cập nhật bàn cờ 3D
-    const inGame = snapshot.status === 'playing' || snapshot.status === 'finished';
-    canvasLayer.classList.toggle('in-game', inGame);
-    boardScene.syncState(snapshot.game);
-    boardScene.setSelectedCell(inGame ? store.state.selectedCell : null);
-
-    // Chuyển lại lobby sau Rematch: đóng modal game over
-    if (prevStatus === 'finished' && snapshot.status === 'lobby') {
-      store.state.modal = null;
-      store.state.selectedCell = null;
-      store.state.cardBanner = null;
-      store.state.gameOverOpenedFor = null;
-    }
-
-    // Tự mở modal kết quả + Provably Fair 1 lần khi ván vừa kết thúc
-    if (
-      snapshot.status === 'finished' &&
-      snapshot.game &&
-      store.state.gameOverOpenedFor !== snapshot.game.startedAt
-    ) {
-      store.state.gameOverOpenedFor = snapshot.game.startedAt;
-      store.state.modal = 'gameover';
-      store.emit('modal');
-    }
-
-    store.emit('all');
-  },
-
-  onEvents: (payload) => {
-    sound.playEventSounds(payload.events);
-    boardScene.handleEvents(payload.events);
-
-    const game = store.state.snapshot?.game;
-    for (const ev of payload.events) {
-      if (ev.type === 'card') {
-        const pl = game ? getPlayer(game, ev.playerId) : null;
-        store.showCardBanner({
-          deck: ev.deck,
-          text: ev.text,
-          playerName: pl?.name ?? 'Người chơi',
-        });
-      }
-    }
-  },
-
-  onChat: (msg) => {
-    store.pushChat(msg);
-  },
-
+  onState: (snapshot: RoomSnapshot) => pacing.onSnapshot(snapshot),
+  onEvents: (payload) => pacing.onEvents(payload.seq, payload.events),
+  onChat: (msg) => store.pushChat(msg),
   onReveal: (reveal) => {
     if (store.state.snapshot) {
       store.state.snapshot.reveal = reveal;
@@ -128,7 +163,6 @@ const homeLobby = new HomeLobbyView(uiRoot, {
   net,
   sound,
   onToggleUltra: handleToggleUltra,
-  onToggleMute: handleToggleMute,
   onOpenHelp: () => store.setModal('help'),
 });
 
@@ -136,7 +170,6 @@ const gameHud = new GameHudView(uiRoot, {
   net,
   sound,
   onToggleUltra: handleToggleUltra,
-  onToggleMute: handleToggleMute,
   onCameraPreset: handleCameraPreset,
   onResetCamera: handleResetCamera,
   onOpenTrade: (targetId) => store.setModal('trade', targetId),
@@ -153,6 +186,55 @@ function renderToasts(): void {
     .join('');
 }
 
+function renderHoverTip(): void {
+  const info = store.state.hoveredCell;
+  const game = workingGameOverlay ?? store.state.snapshot?.game;
+  if (!info || !game || store.state.snapshot?.status !== 'playing') {
+    hoverTipLayer.innerHTML = '';
+    return;
+  }
+  const cell = BOARD[info.cellIndex];
+  if (!cell) {
+    hoverTipLayer.innerHTML = '';
+    return;
+  }
+  const prop = game.props[cell.index];
+  const owner = prop?.owner ? getPlayer(game, prop.owner) ?? null : null;
+  const band = cell.group ? GROUP_COLORS[cell.group] : cell.type === 'station' ? '#475569' : '#7a6652';
+  const detail = isOwnable(cell.index)
+    ? owner
+      ? `<span style="color:${esc(owner.color)};font-weight:800;">${esc(owner.name)}</span> · Thuê: <b>${formatMoney(rentFor(game, cell.index))}</b>`
+      : `Giá mua: <b style="color:#0f766e;">${formatMoney(cell.price ?? 0)}</b>`
+    : esc(cell.sub ?? '');
+
+  hoverTipLayer.innerHTML = `
+    <div class="board-hover-tip" style="left:${Math.round(info.x)}px;top:${Math.round(info.y)}px;">
+      <div class="bht-band" style="background:${band};"></div>
+      <strong style="font-family:var(--font-head);font-size:13.5px;line-height:1.1;">${esc(cell.name)}</strong>
+      <span class="muted" style="font-size:11px;font-weight:700;">${detail}</span>
+    </div>
+  `;
+}
+
+function renderSpeech3D(): void {
+  const bubbles = store.state.speechBubbles;
+  const inGame = store.state.snapshot?.status === 'playing' || store.state.snapshot?.status === 'finished';
+  if (!inGame || bubbles.length === 0) {
+    speech3dLayer.innerHTML = '';
+    return;
+  }
+  speech3dLayer.innerHTML = bubbles
+    .map((b) => {
+      const pos = boardScene.getPlayerScreenPosition(b.playerId);
+      if (!pos) return '';
+      return `<div class="speech-bubble-3d" style="left:${Math.round(pos.x)}px;top:${Math.round(pos.y - 6)}px;">
+        ${b.emote ? `<img class="ico" style="width:22px;height:22px;" src="/assets/emoji/${esc(b.emote)}.png" alt="" />` : ''}
+        ${b.text ? `<span>${esc(b.text)}</span>` : ''}
+      </div>`;
+    })
+    .join('');
+}
+
 function renderAll(kind = 'all'): void {
   const snap = store.state.snapshot;
   const screen: 'home' | 'lobby' | 'game' = !snap
@@ -164,35 +246,42 @@ function renderAll(kind = 'all'): void {
   const screenChanged = screen !== lastUiScreen;
   lastUiScreen = screen;
 
-  const inGame = screen === 'game';
-  if (canvasLayer.classList.contains('in-game') !== inGame) {
-    canvasLayer.classList.toggle('in-game', inGame);
-    // Đợi CSS layout cập nhật rồi resize WebGL canvas
-    requestAnimationFrame(() => boardScene.resize());
-  }
-
   if (kind === 'toasts') {
     renderToasts();
     return;
   }
-
+  if (kind === 'hover') {
+    renderHoverTip();
+    return;
+  }
+  if (kind === 'bubbles') {
+    renderSpeech3D();
+    if (screen === 'game' && snap) {
+      gameHud.render(snap, workingGameOverlay);
+    }
+    return;
+  }
   if (kind === 'modal') {
     modals.render();
     return;
   }
 
-  if (kind === 'all' || kind === 'hud' || kind === 'prefs' || kind === 'chat' || kind === 'banner' || kind === 'emotes') {
-    if (screen === 'home' || screen === 'lobby') {
-      // Nếu đang ở home và chỉ có toast/modal thì không rebuild input
-      if (screen === 'home' && kind === 'prefs') {
-        homeLobby.render(true);
-      } else {
-        homeLobby.render(screenChanged || kind === 'all' || kind === 'chat');
-      }
-    } else if (snap) {
-      gameHud.render(snap);
+  if (screen === 'home' || screen === 'lobby') {
+    if (screen === 'home' && kind === 'prefs') {
+      homeLobby.render(false);
+    } else if (screen === 'home' && (kind === 'banner' || kind === 'chat')) {
+      return;
+    } else if (kind === 'popover' && store.state.openPopover === 'audio') {
+      homeLobby.render(true);
+    } else {
+      homeLobby.render(screenChanged || kind === 'all' || kind === 'chat' || kind === 'popover' || kind === 'prefs');
     }
-    boardScene.setSelectedCell(inGame ? store.state.selectedCell : null);
+  } else if (snap) {
+    gameHud.render(snap, workingGameOverlay);
+  }
+
+  if (screen === 'game') {
+    boardScene.setSelectedCell(store.state.selectedCell);
   }
 
   if (kind === 'all' || screenChanged) {
@@ -202,7 +291,21 @@ function renderAll(kind = 'all'): void {
 
 store.subscribe(renderAll);
 
-// Vòng lặp cập nhật đồng hồ đếm ngược nhẹ nhàng (không rebuild DOM, không mất focus)
+// Đóng popover khi bấm ra ngoài (bubble phase click để không nuốt click của nút khác)
+document.addEventListener('click', (e) => {
+  if (!store.state.openPopover) return;
+  const target = e.target as HTMLElement | null;
+  if (
+    target?.closest('[data-popover-box]') ||
+    target?.closest('[data-act="pop-audio"]') ||
+    target?.closest('[data-act="pop-settings"]') ||
+    target?.closest('[data-act="pop-fair"]')
+  ) {
+    return;
+  }
+  store.closePopover();
+});
+
 const clockTimer = window.setInterval(() => {
   const game = store.state.snapshot?.game;
   if (game && store.state.snapshot?.status === 'playing') {
@@ -210,7 +313,6 @@ const clockTimer = window.setInterval(() => {
   }
 }, 500);
 
-// Phím tắt tiện dụng cho PC / Laptop
 function onKeyDown(e: KeyboardEvent): void {
   const target = e.target as HTMLElement | null;
   const tag = target?.tagName;
@@ -220,52 +322,39 @@ function onKeyDown(e: KeyboardEvent): void {
     if (store.state.modal) {
       store.setModal(null);
       e.preventDefault();
+    } else if (store.state.openPopover) {
+      store.closePopover();
+      e.preventDefault();
+    } else if (store.state.drawerTab) {
+      store.closeDrawer();
+      e.preventDefault();
+    } else if (store.state.selectedCell !== null) {
+      store.setSelectedCell(null);
+      e.preventDefault();
     }
     return;
   }
   if (typing) return;
 
   const key = e.key.toLowerCase();
-  if (key === 'l') {
-    handleToggleUltra();
-    return;
-  }
-  if (key === 'm') {
-    handleToggleMute();
-    return;
-  }
-  if (key === 'f' && store.state.snapshot) {
-    store.setModal(store.state.modal === 'fair' ? null : 'fair');
-    return;
-  }
-  if (key === '1') {
-    handleCameraPreset('overview');
-    return;
-  }
-  if (key === '2') {
-    handleCameraPreset('low');
-    return;
-  }
-  if (key === '3') {
-    handleCameraPreset('top');
-    return;
-  }
-  if (key === 'r') {
-    handleResetCamera();
-    return;
-  }
+  if (key === 'l') { handleToggleUltra(); return; }
+  if (key === 'm') { handleQuickMute(); return; }
+  if (key === 'f' && store.state.snapshot) { store.setModal(store.state.modal === 'fair' ? null : 'fair'); return; }
+  if (key === '1') { handleCameraPreset('overview'); return; }
+  if (key === '2') { handleCameraPreset('low'); return; }
+  if (key === '3') { handleCameraPreset('top'); return; }
+  if (key === 'r') { handleResetCamera(); return; }
 
   const snap = store.state.snapshot;
   const game = snap?.game;
   const myId = store.myPlayerId();
-  if (!snap || !game || snap.status !== 'playing' || !myId || store.state.modal) return;
+  if (!snap || !game || snap.status !== 'playing' || !myId || store.state.modal || store.state.isAnimating) return;
 
   const isMyTurn = currentPlayer(game).id === myId;
   if (key === 't' && !game.trade && game.phase !== 'auction') {
     store.setModal('trade', null);
     return;
   }
-
   if (!isMyTurn) return;
 
   if (e.code === 'Space' && game.phase === 'preRoll' && game.debts.length === 0) {
@@ -291,13 +380,12 @@ function onKeyDown(e: KeyboardEvent): void {
 
 window.addEventListener('keydown', onKeyDown);
 
-// Mở khoá audio ở tương tác đầu tiên
-window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
+const unlockOnce = () => sound.unlock();
+window.addEventListener('pointerdown', unlockOnce, { once: true });
+window.addEventListener('keydown', unlockOnce, { once: true });
 
-// Khởi tạo giao diện ban đầu
 renderAll('all');
 
-// Nếu mở trực tiếp link phòng /r/:roomId thì tự động tham gia
 const initialRoomId = parseRoomIdFromPath();
 if (initialRoomId) {
   const sessionToken = loadRoomSessionToken(initialRoomId);
@@ -322,6 +410,9 @@ if (initialRoomId) {
 window.addEventListener('beforeunload', () => {
   window.clearInterval(clockTimer);
   window.removeEventListener('keydown', onKeyDown);
+  pacing.reset();
+  fx.dispose();
+  sound.dispose();
   boardScene.dispose();
   net.dispose();
 });

@@ -7,7 +7,6 @@ import path from 'node:path';
 import { Server, type Socket } from 'socket.io';
 import type {
   Ack,
-  AddBotPayload,
   ChatSendPayload,
   CreateRoomPayload,
   JoinResult,
@@ -33,6 +32,7 @@ const io = new Server(httpServer, {
   cors: { origin: true, credentials: true },
   pingInterval: 25_000,
   pingTimeout: 20_000,
+  perMessageDeflate: false,
 });
 
 const rooms = new RoomManager({
@@ -158,16 +158,6 @@ io.on('connection', (socket) => {
 
   socket.on('lobby:updateOptions', (payload: Partial<GameOptions>, ack?: (r: Ack) => void) => {
     const res = rooms.updateOptions(socket.id, payload ?? {});
-    reply(ack, res.ok ? { ok: true } : res);
-  });
-
-  socket.on('lobby:addBot', (payload: AddBotPayload, ack?: (r: Ack) => void) => {
-    const res = rooms.addBot(socket.id, payload ?? {});
-    reply(ack, res.ok ? { ok: true } : res);
-  });
-
-  socket.on('lobby:removeBot', (payload: { botId?: string } | undefined, ack?: (r: Ack) => void) => {
-    const res = rooms.removeBot(socket.id, payload?.botId);
     reply(ack, res.ok ? { ok: true } : res);
   });
 

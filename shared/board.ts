@@ -94,7 +94,7 @@ export const BOARD: Cell[] = [
   { index: 17, type: 'chest', name: 'Khí Vận', icon: 'wrapped_gift' },
   P(18, 'Nha Trang', 'Việt Nam', 'orange', 180, [14, 70, 200, 550, 750, 950], 100, 'vn'),
   P(19, 'Phú Quốc', 'Việt Nam', 'orange', 200, [16, 80, 220, 600, 800, 1000], 100, 'vn'),
-  { index: 20, type: 'parking', name: 'Bãi Đỗ Xe', sub: 'Miễn phí', icon: 'automobile' },
+  { index: 20, type: 'parking', name: 'Công Viên', sub: 'Nghỉ miễn phí', icon: 'party_popper' },
   P(21, 'Bangkok', 'Thái Lan', 'red', 220, [18, 90, 250, 700, 875, 1050], 150, 'th'),
   { index: 22, type: 'chance', name: 'Cơ Hội', icon: 'red_question_mark' },
   P(23, 'Singapore', 'Singapore', 'red', 220, [18, 90, 250, 700, 875, 1050], 150, 'sg'),

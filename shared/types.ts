@@ -1,17 +1,16 @@
 import type { FairLogEntry, RollPurpose } from './fair';
 
 export type Phase = 'preRoll' | 'awaitBuy' | 'postRoll' | 'auction' | 'gameOver';
-export type BotLevel = 'easy' | 'normal' | 'hard';
-export type TokenKey = 'taxi' | 'police' | 'race' | 'suv';
+export type TokenKey = 'fox' | 'duck' | 'panda' | 'penguin';
 export type DeckKind = 'chance' | 'chest';
 
-export const PLAYER_COLORS = ['#e53935', '#1e88e5', '#43a047', '#fbc02d'];
-export const TOKENS: TokenKey[] = ['taxi', 'police', 'race', 'suv'];
+export const PLAYER_COLORS = ['#ef5350', '#f59e0b', '#10b981', '#3b82f6'];
+export const TOKENS: TokenKey[] = ['fox', 'duck', 'panda', 'penguin'];
 export const TOKEN_NAMES: Record<TokenKey, string> = {
-  taxi: 'Taxi',
-  police: 'Cảnh sát',
-  race: 'Xe đua',
-  suv: 'SUV',
+  fox: 'Cáo Cam',
+  duck: 'Vịt Vàng',
+  panda: 'Gấu Trúc',
+  penguin: 'Cánh Cụt',
 };
 
 export interface PlayerState {
@@ -25,11 +24,7 @@ export interface PlayerState {
   jailTurns: number;
   jailCards: DeckKind[];
   bankrupt: boolean;
-  isBot: boolean;
-  botLevel?: BotLevel;
   connected: boolean;
-  /** đang được bot tạm điều khiển do rớt mạng */
-  autopilot: boolean;
 }
 
 export interface PropState {

@@ -1,6 +1,6 @@
 // Giao thức Socket.IO dùng chung giữa server và client
 import type { FairReveal } from './fair';
-import type { BotLevel, GameEvent, GameOptions, GameState, TokenKey } from './types';
+import type { GameEvent, GameOptions, GameState, TokenKey } from './types';
 
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
 
@@ -39,8 +39,6 @@ export interface LobbySeat {
   name: string;
   color: string;
   token: TokenKey;
-  isBot: boolean;
-  botLevel?: BotLevel;
   ready: boolean;
   connected: boolean;
   isHost: boolean;
@@ -88,9 +86,6 @@ export interface CreateRoomPayload {
   token?: TokenKey;
   clientSeedPart?: string;
   options?: Partial<GameOptions>;
-  mode?: 'online' | 'bot';
-  botLevel?: BotLevel;
-  autoStart?: boolean;
 }
 
 export interface JoinRoomPayload {
@@ -107,11 +102,6 @@ export interface UpdatePlayerPayload {
   token?: TokenKey;
   ready?: boolean;
   clientSeedPart?: string;
-}
-
-export interface AddBotPayload {
-  level?: BotLevel;
-  name?: string;
 }
 
 export interface ChatSendPayload {

@@ -30,7 +30,7 @@ import type {
   TradeBundle,
 } from './types';
 
-const LOG_MAX = 80;
+const LOG_MAX = 60;
 const DECK_NAMES: Record<DeckKind, string> = { chance: 'Cơ Hội', chest: 'Khí Vận' };
 export const TRADE_TIMEOUT_MS = 45_000;
 export const AUCTION_FIRST_MS = 15_000;
@@ -41,8 +41,6 @@ export interface NewPlayer {
   name: string;
   color: string;
   token: PlayerState['token'];
-  isBot: boolean;
-  botLevel?: PlayerState['botLevel'];
 }
 
 // ----------------------------------------------------------------- tiện ích truy vấn
@@ -160,7 +158,6 @@ export function createGame(
       jailCards: [],
       bankrupt: false,
       connected: true,
-      autopilot: false,
     })),
     current: first,
     props: BOARD.map((c) => (isOwnable(c.index) ? { owner: null, houses: 0, mortgaged: false } : null)),

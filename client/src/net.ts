@@ -2,7 +2,6 @@ import { io, type Socket } from 'socket.io-client';
 import type { FairReveal } from '../../shared/fair';
 import type {
   Ack,
-  AddBotPayload,
   ChatMessage,
   ChatSendPayload,
   CreateRoomPayload,
@@ -142,14 +141,6 @@ export class NetClient {
 
   updateOptions(payload: Partial<GameOptions>): Promise<Ack> {
     return this.emitAck('lobby:updateOptions', payload);
-  }
-
-  addBot(payload: AddBotPayload): Promise<Ack> {
-    return this.emitAck('lobby:addBot', payload);
-  }
-
-  removeBot(botId?: string): Promise<Ack> {
-    return this.emitAck('lobby:removeBot', botId ? { botId } : {});
   }
 
   startGame(): Promise<Ack> {

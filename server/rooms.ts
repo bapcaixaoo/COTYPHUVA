@@ -1,6 +1,5 @@
-// Quản lý phòng chơi 1v1 / tối đa 4 người trên bộ nhớ (server-authoritative)
+// Quản lý phòng chơi PvP (1v1, mở rộng tối đa 4 người) – tối ưu cho Render Free (0.1 CPU, 512 MB RAM)
 import crypto from 'node:crypto';
-import { botDecide, newBotMemory, type BotMemory } from '../shared/bot';
 import {
   actorId,
   applyAction,
@@ -14,7 +13,6 @@ import type { FairReveal } from '../shared/fair';
 import {
   EMOTE_KEYS,
   MAX_PLAYERS,
-  type AddBotPayload,
   type ChatMessage,
   type ChatSendPayload,
   type CreateRoomPayload,
@@ -32,7 +30,6 @@ import {
   PLAYER_COLORS,
   TOKENS,
   type Action,
-  type BotLevel,
   type GameEvent,
   type GameOptions,
   type GameState,
@@ -42,22 +39,17 @@ import { FairRng, newClientSeed, newServerSeed } from './fairRng';
 
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_ID_RE = /^[A-Z0-9_-]{3,16}$/;
-const CHAT_MAX_HISTORY = 50;
+const MAX_ROOMS = 200;
+const CHAT_MAX_HISTORY = 40;
 const CHAT_MAX_LEN = 120;
 const CHAT_COOLDOWN_MS = 600;
 const LOBBY_DISCONNECT_GRACE_MS = 30_000;
-const PLAYING_DISCONNECT_GRACE_MS = 15_000;
-const BOT_DELAY_MS = 750;
 const TICK_INTERVAL_MS = 1_000;
 const SWEEP_INTERVAL_MS = 60_000;
-const EMPTY_IDLE_TTL_MS = 10 * 60_000;
-const FINISHED_EMPTY_TTL_MS = 2 * 60_000;
-
-const BOT_NAMES: Record<BotLevel, string[]> = {
-  easy: ['Bot Tập Sự', 'Bot Mầm Non', 'Bot Vui Vẻ'],
-  normal: ['Bot Tài Ba', 'Bot Phố Cổ', 'Bot Đại Gia'],
-  hard: ['Bot Tỷ Phú', 'Bot Phố Wall', 'Bot Bá Chủ'],
-};
+const EMPTY_IDLE_TTL_MS = 2 * 60_000;
+const FINISHED_EMPTY_TTL_MS = 60_000;
+const LOBBY_STALE_TTL_MS = 30 * 60_000;
+const FINISHED_STALE_TTL_MS = 15 * 60_000;
 
 interface SeatInternal extends LobbySeat {
   socketId: string | null;
@@ -76,9 +68,7 @@ interface RoomInternal {
   rng: FairRng | null;
   reveal: FairReveal | null;
   chat: ChatMessage[];
-  botMemories: Map<string, BotMemory>;
   tickTimer: NodeJS.Timeout | null;
-  botTimer: NodeJS.Timeout | null;
   lastActivityAt: number;
 }
 
@@ -119,10 +109,6 @@ function sanitizeSeedPart(raw: string | undefined): string {
   if (typeof raw !== 'string') return newClientSeed();
   const cleaned = raw.replace(/[|\r\n\t]/g, '').trim().slice(0, 32);
   return cleaned || newClientSeed();
-}
-
-function sanitizeBotLevel(raw: unknown): BotLevel {
-  return raw === 'easy' || raw === 'normal' || raw === 'hard' ? raw : 'normal';
 }
 
 function sanitizeOptions(base: GameOptions, patch?: Partial<GameOptions>): GameOptions {
@@ -207,9 +193,7 @@ export class RoomManager {
       rng: null,
       reveal: null,
       chat: [],
-      botMemories: new Map(),
       tickTimer: null,
-      botTimer: null,
       lastActivityAt: Date.now(),
     };
     this.rooms.set(roomId, room);
@@ -240,7 +224,6 @@ export class RoomManager {
       name: sanitizeName(opts.name, `Người chơi ${room.seats.length + 1}`),
       color: this.firstFreeColor(room),
       token: this.firstFreeToken(room, opts.token),
-      isBot: false,
       ready: false,
       connected: true,
       isHost,
@@ -254,36 +237,12 @@ export class RoomManager {
     return seat;
   }
 
-  private addBotSeat(room: RoomInternal, level: BotLevel, customName?: string): SeatInternal {
-    const id = 'bot_' + crypto.randomBytes(4).toString('hex');
-    const pool = BOT_NAMES[level];
-    const usedNames = new Set(room.seats.map((s) => s.name));
-    const defaultName = pool.find((n) => !usedNames.has(n)) ?? `${pool[0]} ${room.seats.length + 1}`;
-    const seat: SeatInternal = {
-      id,
-      name: sanitizeName(customName, defaultName),
-      color: this.firstFreeColor(room),
-      token: this.firstFreeToken(room),
-      isBot: true,
-      botLevel: level,
-      ready: true,
-      connected: true,
-      isHost: false,
-      clientSeedPart: `bot-${crypto.randomBytes(4).toString('hex')}`,
-      socketId: null,
-      sessionToken: null,
-      disconnectTimer: null,
-    };
-    room.seats.push(seat);
-    return seat;
-  }
-
   private ensureHost(room: RoomInternal) {
-    if (room.hostId && room.seats.some((s) => s.id === room.hostId && !s.isBot)) {
+    if (room.hostId && room.seats.some((s) => s.id === room.hostId)) {
       for (const s of room.seats) s.isHost = s.id === room.hostId;
       return;
     }
-    const next = room.seats.find((s) => !s.isBot && s.connected) ?? room.seats.find((s) => !s.isBot) ?? null;
+    const next = room.seats.find((s) => s.connected) ?? room.seats[0] ?? null;
     room.hostId = next?.id ?? null;
     for (const s of room.seats) s.isHost = s.id === room.hostId;
   }
@@ -294,8 +253,6 @@ export class RoomManager {
       name: s.name,
       color: s.color,
       token: s.token,
-      isBot: s.isBot,
-      ...(s.botLevel ? { botLevel: s.botLevel } : {}),
       ready: s.ready,
       connected: s.connected,
       isHost: s.id === room.hostId,
@@ -334,6 +291,13 @@ export class RoomManager {
 
   createRoom(socketId: string, payload: CreateRoomPayload = {}): OpResult<JoinResult> {
     this.detachSocketFromCurrentRoom(socketId);
+    if (this.rooms.size >= MAX_ROOMS) {
+      this.sweepIdleRooms();
+      if (this.rooms.size >= MAX_ROOMS) {
+        return { ok: false, error: 'Máy chủ đang đầy phòng, vui lòng thử lại sau ít phút' };
+      }
+    }
+
     let roomId: string;
     if (payload.roomId) {
       const norm = normalizeRoomId(payload.roomId);
@@ -350,13 +314,6 @@ export class RoomManager {
       token: isTokenKey(payload.token) ? payload.token : undefined,
       clientSeedPart: payload.clientSeedPart,
     });
-
-    if (payload.mode === 'bot') {
-      this.addBotSeat(room, sanitizeBotLevel(payload.botLevel));
-      if (payload.autoStart) {
-        this.startRoomGame(room);
-      }
-    }
 
     room.lastActivityAt = Date.now();
     const snapshot = this.snapshotOf(room);
@@ -376,6 +333,12 @@ export class RoomManager {
     let room = this.rooms.get(roomId);
     if (!room) {
       if (payload.createIfMissing === false) return { ok: false, error: 'Không tìm thấy phòng này' };
+      if (this.rooms.size >= MAX_ROOMS) {
+        this.sweepIdleRooms();
+        if (this.rooms.size >= MAX_ROOMS) {
+          return { ok: false, error: 'Máy chủ đang đầy phòng, vui lòng thử lại sau ít phút' };
+        }
+      }
       room = this.createEmptyRoom(roomId);
     }
 
@@ -383,7 +346,7 @@ export class RoomManager {
 
     // 1) Reconnect bằng sessionToken
     if (payload.sessionToken) {
-      const seat = room.seats.find((s) => !s.isBot && s.sessionToken === payload.sessionToken);
+      const seat = room.seats.find((s) => s.sessionToken === payload.sessionToken);
       if (seat) {
         if (seat.socketId && seat.socketId !== socketId) {
           this.sockets.delete(seat.socketId);
@@ -397,10 +360,7 @@ export class RoomManager {
         if (payload.name && room.status === 'lobby') seat.name = sanitizeName(payload.name, seat.name);
         if (room.game) {
           const gp = room.game.players.find((p) => p.id === seat.id);
-          if (gp) {
-            gp.connected = true;
-            gp.autopilot = false;
-          }
+          if (gp) gp.connected = true;
         }
         room.spectators.delete(socketId);
         this.sockets.set(socketId, { roomId: room.roomId, playerId: seat.id, spectator: false });
@@ -468,23 +428,17 @@ export class RoomManager {
     if (room.status === 'lobby') {
       room.seats.splice(idx, 1);
       this.ensureHost(room);
-      if (room.seats.every((s) => s.isBot)) this.destroyRoom(room.roomId);
+      if (room.seats.length === 0) this.destroyRoom(room.roomId);
       else this.emitState(room);
       return { ok: true, data: undefined };
     }
 
-    // Đang chơi hoặc đã kết thúc: giữ ghế, bật autopilot sau thời gian chờ
+    // Đang chơi hoặc đã kết thúc: giữ ghế để có thể quay lại; nếu hết giờ lượt engine sẽ tự xử lý an toàn
     seat.socketId = null;
     seat.connected = false;
     if (room.game) {
       const gp = room.game.players.find((p) => p.id === seat.id);
-      if (gp) {
-        gp.connected = false;
-        if (room.status === 'playing') {
-          gp.autopilot = true;
-          this.scheduleBot(room);
-        }
-      }
+      if (gp) gp.connected = false;
     }
     this.emitState(room);
     return { ok: true, data: undefined };
@@ -524,20 +478,10 @@ export class RoomManager {
         const idx = room.seats.indexOf(seat);
         if (idx >= 0) room.seats.splice(idx, 1);
         this.ensureHost(room);
-        if (room.seats.every((s) => s.isBot)) this.destroyRoom(room.roomId);
+        if (room.seats.length === 0) this.destroyRoom(room.roomId);
         else this.emitState(room);
       }, LOBBY_DISCONNECT_GRACE_MS);
-    } else if (room.status === 'playing') {
-      seat.disconnectTimer = setTimeout(() => {
-        seat.disconnectTimer = null;
-        if (room.status !== 'playing' || seat.connected || !room.game) return;
-        const gp = room.game.players.find((p) => p.id === seat.id);
-        if (gp && !gp.bankrupt) {
-          gp.autopilot = true;
-          this.emitState(room);
-          this.scheduleBot(room);
-        }
-      }, PLAYING_DISCONNECT_GRACE_MS);
+      seat.disconnectTimer.unref();
     }
   }
 
@@ -559,9 +503,9 @@ export class RoomManager {
 
     if (payload.name !== undefined) seat.name = sanitizeName(payload.name, seat.name);
     if (payload.token !== undefined) {
-      if (!isTokenKey(payload.token)) return { ok: false, error: 'Quân xe không hợp lệ' };
+      if (!isTokenKey(payload.token)) return { ok: false, error: 'Thú cưng không hợp lệ' };
       const taken = room.seats.some((s) => s.id !== seat.id && s.token === payload.token);
-      if (taken) return { ok: false, error: 'Quân xe này đã có người chọn' };
+      if (taken) return { ok: false, error: 'Thú cưng này đã có người chọn' };
       seat.token = payload.token;
     }
     if (typeof payload.ready === 'boolean') seat.ready = payload.ready;
@@ -585,51 +529,13 @@ export class RoomManager {
     return { ok: true, data: undefined };
   }
 
-  addBot(socketId: string, payload: AddBotPayload = {}): OpResult {
-    const ctx = this.getSeatContext(socketId);
-    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng' };
-    const { room, seat } = ctx;
-    if (room.status !== 'lobby') return { ok: false, error: 'Ván đấu đã bắt đầu' };
-    if (room.hostId !== seat.id) return { ok: false, error: 'Chỉ chủ phòng được thêm Bot' };
-    if (room.seats.length >= MAX_PLAYERS) return { ok: false, error: 'Phòng đã đủ 4 người' };
-
-    this.addBotSeat(room, sanitizeBotLevel(payload.level), payload.name);
-    room.lastActivityAt = Date.now();
-    this.emitState(room);
-    return { ok: true, data: undefined };
-  }
-
-  removeBot(socketId: string, botId?: string): OpResult {
-    const ctx = this.getSeatContext(socketId);
-    if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng' };
-    const { room, seat } = ctx;
-    if (room.status !== 'lobby') return { ok: false, error: 'Ván đấu đã bắt đầu' };
-    if (room.hostId !== seat.id) return { ok: false, error: 'Chỉ chủ phòng được xoá Bot' };
-
-    let idx = -1;
-    if (botId) idx = room.seats.findIndex((s) => s.id === botId && s.isBot);
-    else {
-      for (let i = room.seats.length - 1; i >= 0; i--) {
-        if (room.seats[i].isBot) {
-          idx = i;
-          break;
-        }
-      }
-    }
-    if (idx < 0) return { ok: false, error: 'Không tìm thấy Bot' };
-    room.seats.splice(idx, 1);
-    room.lastActivityAt = Date.now();
-    this.emitState(room);
-    return { ok: true, data: undefined };
-  }
-
   startGame(socketId: string): OpResult {
     const ctx = this.getSeatContext(socketId);
     if (!ctx) return { ok: false, error: 'Bạn chưa ở trong phòng' };
     const { room, seat } = ctx;
     if (room.status !== 'lobby') return { ok: false, error: 'Ván đấu đã bắt đầu' };
     if (room.hostId !== seat.id) return { ok: false, error: 'Chỉ chủ phòng được bắt đầu ván' };
-    if (room.seats.length < 2) return { ok: false, error: 'Cần ít nhất 2 người chơi (hoặc thêm Bot)' };
+    if (room.seats.length < 2) return { ok: false, error: 'Cần ít nhất 2 người chơi để bắt đầu' };
 
     this.startRoomGame(room);
     this.emitState(room);
@@ -648,10 +554,8 @@ export class RoomManager {
     room.game = null;
     room.rng = null;
     room.reveal = null;
-    room.botMemories.clear();
-    // Xoá ghế người chơi đã rời hẳn
-    room.seats = room.seats.filter((s) => s.isBot || s.connected);
-    for (const s of room.seats) s.ready = s.isBot;
+    room.seats = room.seats.filter((s) => s.connected);
+    for (const s of room.seats) s.ready = false;
     this.ensureHost(room);
     room.lastActivityAt = Date.now();
     this.emitState(room);
@@ -670,33 +574,28 @@ export class RoomManager {
       name: s.name,
       color: s.color,
       token: s.token,
-      isBot: s.isBot,
-      botLevel: s.botLevel,
     }));
 
     const { state } = createGame(newPlayers, { ...room.options }, rng, { commit: rng.commit, clientSeed }, now);
     for (const s of room.seats) {
       const gp = state.players.find((p) => p.id === s.id);
-      if (gp) gp.connected = s.isBot || s.connected;
+      if (gp) gp.connected = s.connected;
     }
     state.fair.count = rng.nonce;
-    state.fair.recent = rng.log.slice(-20);
+    state.fair.recent = rng.log.slice(-15);
     rng.onDraw = () => {
       if (!room.game) return;
       room.game.fair.count = rng.nonce;
-      room.game.fair.recent = rng.log.slice(-20);
+      room.game.fair.recent = rng.log.slice(-15);
     };
 
     room.rng = rng;
     room.game = state;
     room.reveal = null;
     room.status = 'playing';
-    room.botMemories.clear();
-    for (const s of room.seats) room.botMemories.set(s.id, newBotMemory());
     room.lastActivityAt = now;
     this.resetTurnDeadline(room, now);
     this.startTickLoop(room);
-    this.scheduleBot(room);
   }
 
   private resetTurnDeadline(room: RoomInternal, now: number) {
@@ -753,7 +652,6 @@ export class RoomManager {
 
     if (res.events.length) this.cb.onEvents(room.roomId, g.seq, res.events);
     this.emitState(room);
-    if (room.status === 'playing') this.scheduleBot(room);
     return { ok: true, data: undefined };
   }
 
@@ -796,7 +694,6 @@ export class RoomManager {
       else this.resetTurnDeadline(room, now);
       if (tickEvents.length) this.cb.onEvents(room.roomId, g.seq, tickEvents);
       this.emitState(room);
-      if (room.status === 'playing') this.scheduleBot(room);
       return;
     }
 
@@ -811,45 +708,6 @@ export class RoomManager {
       } else {
         this.resetTurnDeadline(room, now);
       }
-    }
-  }
-
-  private scheduleBot(room: RoomInternal) {
-    if (room.status !== 'playing' || !room.game || room.botTimer) return;
-    const hasPending = this.findNextBotAction(room) !== null;
-    if (!hasPending) return;
-    room.botTimer = setTimeout(() => {
-      room.botTimer = null;
-      this.runBotStep(room);
-    }, BOT_DELAY_MS);
-    room.botTimer.unref();
-  }
-
-  private findNextBotAction(room: RoomInternal): { playerId: string; action: Action } | null {
-    const g = room.game;
-    if (!g || g.phase === 'gameOver') return null;
-    for (const p of g.players) {
-      if (p.bankrupt || (!p.isBot && !p.autopilot)) continue;
-      let mem = room.botMemories.get(p.id);
-      if (!mem) {
-        mem = newBotMemory();
-        room.botMemories.set(p.id, mem);
-      }
-      const action = botDecide(g, p.id, p.botLevel ?? 'normal', mem);
-      if (action) return { playerId: p.id, action };
-    }
-    return null;
-  }
-
-  private runBotStep(room: RoomInternal) {
-    if (room.status !== 'playing' || !room.game) return;
-    const next = this.findNextBotAction(room);
-    if (!next) return;
-    const now = Date.now();
-    const res = this.applyGameAction(room, next.playerId, next.action, now);
-    if (!res.ok && room.game) {
-      const fallback = timeoutAction(room.game, next.playerId);
-      if (fallback) this.applyGameAction(room, next.playerId, fallback, now);
     }
   }
 
@@ -889,10 +747,6 @@ export class RoomManager {
       clearInterval(room.tickTimer);
       room.tickTimer = null;
     }
-    if (room.botTimer) {
-      clearTimeout(room.botTimer);
-      room.botTimer = null;
-    }
   }
 
   private destroyRoom(roomId: string) {
@@ -913,10 +767,18 @@ export class RoomManager {
   private sweepIdleRooms() {
     const now = Date.now();
     for (const room of Array.from(this.rooms.values())) {
-      const anyConnected = room.seats.some((s) => !s.isBot && s.connected) || room.spectators.size > 0;
-      if (anyConnected) continue;
-      const ttl = room.status === 'finished' ? FINISHED_EMPTY_TTL_MS : EMPTY_IDLE_TTL_MS;
-      if (now - room.lastActivityAt > ttl) this.destroyRoom(room.roomId);
+      const anyConnected = room.seats.some((s) => s.connected) || room.spectators.size > 0;
+      const idleMs = now - room.lastActivityAt;
+      if (!anyConnected) {
+        const ttl = room.status === 'finished' ? FINISHED_EMPTY_TTL_MS : EMPTY_IDLE_TTL_MS;
+        if (idleMs > ttl) this.destroyRoom(room.roomId);
+        continue;
+      }
+      if (room.status === 'lobby' && idleMs > LOBBY_STALE_TTL_MS) {
+        this.destroyRoom(room.roomId);
+      } else if (room.status === 'finished' && idleMs > FINISHED_STALE_TTL_MS) {
+        this.destroyRoom(room.roomId);
+      }
     }
   }
 
