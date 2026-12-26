@@ -302,8 +302,30 @@ describe('engine 32-tile Vietnam', () => {
     expect(finished).toBeGreaterThan(25);
   });
 
-  it('mô phỏng 20 ván 4 người có đấu giá đảm bảo invariants', () => {
-    for (let g = 0; g < 20; g++) simulate(4, { auction: true });
+  it('mô phỏng 20 ván 4 người đảm bảo invariants', () => {
+    for (let g = 0; g < 20; g++) simulate(4);
+  });
+
+  it('đã tắt tính năng đấu giá và trao đổi đất', () => {
+    const { state: s } = mkGame(2, { auction: true });
+    s.current = 0;
+    const [a, b] = s.players;
+    s.pendingCell = 1;
+    s.phase = 'awaitBuy';
+    const rDec = applyAction(s, a.id, { type: 'decline' }, fixedRng([]));
+    expect(rDec.ok).toBe(true);
+    expect(s.phase).toBe('preRoll');
+    expect(s.auction).toBeNull();
+
+    const rBid = applyAction(s, a.id, { type: 'bid', amount: 100 }, fixedRng([]));
+    expect(rBid.ok).toBe(false);
+    const rTrade = applyAction(
+      s,
+      a.id,
+      { type: 'proposeTrade', to: b.id, offer: { money: 10, props: [], jailCards: 0 }, request: { money: 0, props: [], jailCards: 0 } },
+      fixedRng([]),
+    );
+    expect(rTrade.ok).toBe(false);
   });
 
   it('6 cơ chế mới: Phá nhà, Cúp điện 3 vòng của chủ nhà, Tặng nhà, Buộc tặng, Bán đứt/Hạ cấp & Buộc bán', () => {

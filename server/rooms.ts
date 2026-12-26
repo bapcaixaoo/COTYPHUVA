@@ -128,7 +128,7 @@ function sanitizeOptions(base: GameOptions, patch?: Partial<GameOptions>): GameO
   return {
     startMoney: Number.isFinite(startMoney) ? Math.min(5000, Math.max(500, Math.round(startMoney / 50) * 50)) : base.startMoney,
     turnSeconds: Number.isFinite(turnSeconds) ? Math.min(180, Math.max(0, Math.round(turnSeconds))) : base.turnSeconds,
-    auction: typeof patch.auction === 'boolean' ? patch.auction : base.auction,
+    auction: false,
     timeLimitMin: Number.isFinite(timeLimitMin) ? Math.min(120, Math.max(0, Math.round(timeLimitMin))) : base.timeLimitMin,
   };
 }

@@ -123,8 +123,6 @@ export class PixelFxOverlay {
   private paused = false;
   private disposed = false;
 
-  private blackoutCells: number[] = [];
-  private blackoutTimerId: number | null = null;
   private ambientActive = false;
   private ambientTimerId: number | null = null;
   private seedSeq = 1;
@@ -345,65 +343,6 @@ export class PixelFxOverlay {
     });
   }
 
-  /** Combo Con Sứa phát sáng + bọt sóng sáng mỗi khi đáp/mua 4 ô Bãi Biển */
-  spawnBeachJellyfishCombo(cellIndex: number): void {
-    const theme = pickOne(JELLYFISH_THEMES);
-    this.spawn('critters/jellyfish', {
-      anchor: { kind: 'cell', cellIndex, offsetY: -26 },
-      scale: 0.72,
-      speed: 1.05,
-      maxDuration: 2.8,
-      alpha: 0.94,
-      palette: theme.palette,
-      glow: theme.glow,
-      zoneTag: 'jellyfish',
-    });
-    this.spawn('water/splash', {
-      anchor: { kind: 'cell', cellIndex, offsetY: -4 },
-      scale: 1.25,
-      speed: 1.3,
-      maxDuration: 1.15,
-    });
-    this.spawn('water/bubbles', {
-      anchor: { kind: 'cell', cellIndex, offsetY: -8 },
-      scale: 0.95,
-      speed: 1.15,
-      maxDuration: 1.9,
-      decorative: true,
-    });
-    this.spawn('water/ripples', {
-      anchor: { kind: 'cell', cellIndex, offsetY: 6 },
-      scale: 1.0,
-      speed: 1.2,
-      maxDuration: 1.4,
-      decorative: true,
-    });
-  }
-
-  /** Cập nhật danh sách ô đang bị cúp điện để phát tia sét xẹt định kỳ */
-  syncBlackoutCells(cells: number[]): void {
-    this.blackoutCells = cells.slice();
-    if (this.blackoutCells.length === 0) {
-      if (this.blackoutTimerId !== null) {
-        window.clearInterval(this.blackoutTimerId);
-        this.blackoutTimerId = null;
-      }
-      return;
-    }
-    if (this.blackoutTimerId !== null || this.disposed) return;
-    this.blackoutTimerId = window.setInterval(() => {
-      if (this.disposed || document.hidden || this.paused || store.state.ultraLight || this.blackoutCells.length === 0) return;
-      const cellIdx = this.blackoutCells[Math.floor(Math.random() * this.blackoutCells.length)];
-      this.spawn('lightning/zap-hit', {
-        anchor: { kind: 'cell', cellIndex: cellIdx, offsetY: -10 },
-        scale: 0.95,
-        speed: 1.25,
-        maxDuration: 0.72,
-        decorative: true,
-      });
-    }, 2800);
-  }
-
   /** Xoá ngay các hiệu ứng trang trí khi bật Siêu nhẹ */
   setUltraLight(on: boolean): void {
     if (!on) return;
@@ -465,12 +404,12 @@ export class PixelFxOverlay {
     if (store.state.ultraLight || this.disposed || document.hidden) return;
     const W = window.innerWidth;
     const H = window.innerHeight;
-    // 4 vùng mặt nước ngoại vi bên ngoài hình thoi (không bao giờ che chữ trên bàn cờ)
+    // Chỉ spawn ở 4 vùng mặt nước NGOÀI bàn cờ hình thoi (tuyệt đối không đè lên bàn cờ)
     const zones: Array<[number, number]> = [
-      [W * (0.09 + Math.random() * 0.1), H * (0.28 + Math.random() * 0.14)],
-      [W * (0.81 + Math.random() * 0.1), H * (0.28 + Math.random() * 0.14)],
-      [W * (0.09 + Math.random() * 0.11), H * (0.68 + Math.random() * 0.14)],
-      [W * (0.80 + Math.random() * 0.11), H * (0.68 + Math.random() * 0.14)],
+      [W * (0.04 + Math.random() * 0.09), H * (0.22 + Math.random() * 0.14)],
+      [W * (0.87 + Math.random() * 0.09), H * (0.22 + Math.random() * 0.14)],
+      [W * (0.04 + Math.random() * 0.1), H * (0.68 + Math.random() * 0.16)],
+      [W * (0.86 + Math.random() * 0.1), H * (0.68 + Math.random() * 0.16)],
     ];
     const [x, y] = pickOne(zones);
     const theme = pickOne(JELLYFISH_THEMES);
@@ -490,12 +429,12 @@ export class PixelFxOverlay {
   private spawnAmbientButterfly(): void {
     const W = window.innerWidth;
     const H = window.innerHeight;
+    // Chỉ bay ở 4 góc ngoại vi hoàn toàn ngoài bàn cờ
     const spots: Array<[number, number]> = [
-      [W * 0.14, H * 0.18],
-      [W * 0.86, H * 0.18],
-      [W * 0.42 + Math.random() * W * 0.16, H * 0.11],
-      [W * 0.12, H * 0.82],
-      [W * 0.88, H * 0.82],
+      [W * (0.05 + Math.random() * 0.08), H * (0.14 + Math.random() * 0.08)],
+      [W * (0.87 + Math.random() * 0.08), H * (0.14 + Math.random() * 0.08)],
+      [W * (0.05 + Math.random() * 0.09), H * (0.8 + Math.random() * 0.1)],
+      [W * (0.86 + Math.random() * 0.09), H * (0.8 + Math.random() * 0.1)],
     ];
     const [x, y] = pickOne(spots);
     this.spawn('critters/butterfly', {
@@ -513,8 +452,10 @@ export class PixelFxOverlay {
 
   private spawnAmbientFirefly(): void {
     const W = window.innerWidth;
-    const x = W * (0.4 + Math.random() * 0.2);
-    const y = 70 + Math.random() * 80;
+    const H = window.innerHeight;
+    const leftSide = Math.random() < 0.5;
+    const x = leftSide ? W * (0.04 + Math.random() * 0.09) : W * (0.87 + Math.random() * 0.09);
+    const y = H * (0.38 + Math.random() * 0.24);
     this.spawn('nature/firefly-motes', {
       anchor: { kind: 'screen', x, y },
       scale: 1.0 + Math.random() * 0.25,
@@ -614,10 +555,6 @@ export class PixelFxOverlay {
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
-    }
-    if (this.blackoutTimerId !== null) {
-      window.clearInterval(this.blackoutTimerId);
-      this.blackoutTimerId = null;
     }
     if (this.ambientTimerId !== null) {
       window.clearInterval(this.ambientTimerId);

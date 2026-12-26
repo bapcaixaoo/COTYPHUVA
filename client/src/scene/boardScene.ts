@@ -30,8 +30,8 @@ const TILE_D = 2.34;
 const TILE_H = 0.46;
 const SURFACE_Y = TILE_H / 2;
 const EDGE_POS = 6.21; // CORNER/2 + 3.5*TILE_W = 1.17 + 5.04 = 6.21
-const LOT_Z = -0.14;
-const PAWN_LANE_Z = 0.94;
+const LOT_Z = 0.0;
+const PAWN_LANE_Z = 0.0;
 const CENTER_SIZE = 10.08;
 
 const WORLD_MODEL_PATHS = {
@@ -139,6 +139,16 @@ interface FestivalVisual {
 }
 
 export type TargetMode = null | 'festival' | 'airport' | 'demolish' | 'blackout' | 'forcedGift' | 'forcedSell';
+
+interface FestivalLaunchAnim {
+  startTime: number;
+  durationMs: number;
+  fromPos: THREE.Vector3;
+  toPos: THREE.Vector3;
+  targetCell: number;
+  lastTrailAt: number;
+  resolve: () => void;
+}
 
 interface PopAnim {
   group: THREE.Object3D;
@@ -287,12 +297,17 @@ export class BoardScene {
   private readonly startLeds: THREE.MeshStandardMaterial[] = [];
   private readonly runwayLights: THREE.MeshStandardMaterial[] = [];
   private readonly festivalLanterns: THREE.Mesh[] = [];
+  private readonly festivalCornerRings: THREE.Mesh[] = [];
   private airportTowerBeacon: THREE.MeshStandardMaterial | null = null;
   private jailSirenRed: THREE.MeshStandardMaterial | null = null;
   private jailSirenBlue: THREE.MeshStandardMaterial | null = null;
   private seaFoamMesh: THREE.Mesh | null = null;
   private centerMat: THREE.MeshStandardMaterial | null = null;
   private festivalCornerStars: THREE.Group | null = null;
+  private readonly airplaneGroup = new THREE.Group();
+  private airplanePropeller: THREE.Object3D | null = null;
+  private readonly festivalRocketGroup = new THREE.Group();
+  private festivalLaunchAnim: FestivalLaunchAnim | null = null;
 
   private readonly selectRing: THREE.Mesh;
   private readonly activeRing: THREE.Mesh;
@@ -470,7 +485,7 @@ export class BoardScene {
       opacity: 0.52,
       depthWrite: false,
     });
-    this.tokenRingGeo = new THREE.RingGeometry(0.28, 0.41, 22);
+    this.tokenRingGeo = new THREE.RingGeometry(0.36, 0.5, 24);
     this.tokenRingGeo.rotateX(-Math.PI / 2);
     this.rippleGeo = new THREE.RingGeometry(0.32, 0.52, 28);
     this.rippleGeo.rotateX(-Math.PI / 2);
@@ -566,6 +581,8 @@ export class BoardScene {
     this.buildOuterOcean();
     this.buildBoardBase();
     this.buildJailCageAndSirens();
+    this.buildAirplaneMesh();
+    this.buildFestivalRocketMesh();
 
     // Vòng chọn ô
     const selGeo = new THREE.PlaneGeometry(TILE_W + 0.08, TILE_D + 0.08);
@@ -582,7 +599,7 @@ export class BoardScene {
     this.boardRoot.add(this.selectRing);
 
     // Vòng sáng & mũi tên người đang tới lượt
-    const actGeo = new THREE.RingGeometry(0.34, 0.48, 24);
+    const actGeo = new THREE.RingGeometry(0.44, 0.6, 26);
     actGeo.rotateX(-Math.PI / 2);
     const actMat = new THREE.MeshBasicMaterial({
       color: '#fbbf24',
@@ -622,6 +639,8 @@ export class BoardScene {
     this.boardRoot.add(this.rippleLayer);
     this.boardRoot.add(this.targetLayer);
     this.boardRoot.add(this.jailCageGroup);
+    this.boardRoot.add(this.airplaneGroup);
+    this.boardRoot.add(this.festivalRocketGroup);
 
     this.particles = new ParticleSystem();
     this.boardRoot.add(this.particles.group);
@@ -862,29 +881,105 @@ export class BoardScene {
     const l = this.tileLayouts[JAIL_INDEX];
     this.jailCageGroup.position.set(l.x, SURFACE_Y, l.z);
     const barMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.45, roughness: 0.45 });
-    const barGeo = new THREE.CylinderGeometry(0.04, 0.04, 1.32, 6);
-    const topGeo = new THREE.BoxGeometry(1.32, 0.09, 1.32);
+    const barGeo = new THREE.CylinderGeometry(0.045, 0.045, 1.48, 6);
+    const topGeo = new THREE.BoxGeometry(1.42, 0.1, 1.42);
+    const lockBodyGeo = new THREE.BoxGeometry(0.28, 0.24, 0.12);
+    const lockShackleGeo = new THREE.TorusGeometry(0.085, 0.025, 6, 12, Math.PI);
     this.sharedMats.push(barMat);
-    this.sharedGeos.push(barGeo, topGeo);
+    this.sharedGeos.push(barGeo, topGeo, lockBodyGeo, lockShackleGeo);
 
     const roof = new THREE.Mesh(topGeo, barMat);
-    roof.position.y = 1.3;
+    roof.position.y = 1.46;
     this.jailCageGroup.add(roof);
 
-    const offsets = [-0.56, -0.28, 0, 0.28, 0.56];
+    const offsets = [-0.6, -0.3, 0, 0.3, 0.6];
     for (const o of offsets) {
       const b1 = new THREE.Mesh(barGeo, barMat);
-      b1.position.set(o, 0.65, 0.58);
+      b1.position.set(o, 0.72, 0.62);
       const b2 = new THREE.Mesh(barGeo, barMat);
-      b2.position.set(o, 0.65, -0.58);
+      b2.position.set(o, 0.72, -0.62);
       const b3 = new THREE.Mesh(barGeo, barMat);
-      b3.position.set(0.58, 0.65, o);
+      b3.position.set(0.62, 0.72, o);
       const b4 = new THREE.Mesh(barGeo, barMat);
-      b4.position.set(-0.58, 0.65, o);
+      b4.position.set(-0.62, 0.72, o);
       this.jailCageGroup.add(b1, b2, b3, b4);
     }
 
+    // Ổ khóa vàng 3D nổi bật trước lồng sắt
+    const lockBody = new THREE.Mesh(lockBodyGeo, this.goldTrimMat);
+    lockBody.position.set(0, 0.68, 0.68);
+    const lockShackle = new THREE.Mesh(lockShackleGeo, this.whiteStripeMat);
+    lockShackle.position.set(0, 0.8, 0.68);
+    this.jailCageGroup.add(lockBody, lockShackle);
+
     this.jailCageGroup.visible = false;
+  }
+
+  /** Máy bay 3D phong cách low-poly đồng bộ đồ họa Kenney (dùng cho Sân Bay bay vòng cung) */
+  private buildAirplaneMesh(): void {
+    const bodyMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35, metalness: 0.08 });
+    const accentMat = new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.38, metalness: 0.06 });
+    const tipMat = new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.4 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.2, metalness: 0.3 });
+
+    const fuselageGeo = new THREE.CylinderGeometry(0.28, 0.22, 1.55, 10);
+    fuselageGeo.rotateX(Math.PI / 2);
+    const fuselage = new THREE.Mesh(fuselageGeo, bodyMat);
+    fuselage.castShadow = true;
+
+    const noseGeo = new THREE.SphereGeometry(0.28, 10, 8);
+    const nose = new THREE.Mesh(noseGeo, accentMat);
+    nose.scale.set(1, 0.9, 1.15);
+    nose.position.z = 0.74;
+
+    const cockpitGeo = new THREE.BoxGeometry(0.36, 0.2, 0.44);
+    const cockpit = new THREE.Mesh(cockpitGeo, glassMat);
+    cockpit.position.set(0, 0.2, 0.36);
+
+    const wingGeo = new THREE.BoxGeometry(2.35, 0.09, 0.56);
+    const wing = new THREE.Mesh(wingGeo, accentMat);
+    wing.position.set(0, -0.02, 0.08);
+    wing.castShadow = true;
+
+    const tipGeo = new THREE.BoxGeometry(0.28, 0.11, 0.58);
+    const tipL = new THREE.Mesh(tipGeo, tipMat);
+    tipL.position.set(-1.12, -0.01, 0.08);
+    const tipR = new THREE.Mesh(tipGeo, tipMat);
+    tipR.position.set(1.12, -0.01, 0.08);
+
+    const tailWingGeo = new THREE.BoxGeometry(0.95, 0.07, 0.34);
+    const tailWing = new THREE.Mesh(tailWingGeo, bodyMat);
+    tailWing.position.set(0, 0.04, -0.66);
+
+    const finGeo = new THREE.BoxGeometry(0.08, 0.48, 0.38);
+    const fin = new THREE.Mesh(finGeo, tipMat);
+    fin.position.set(0, 0.28, -0.64);
+
+    const propGroup = new THREE.Group();
+    propGroup.position.set(0, 0, 1.06);
+    const bladeGeo = new THREE.BoxGeometry(0.76, 0.08, 0.04);
+    const b1 = new THREE.Mesh(bladeGeo, tipMat);
+    const b2 = new THREE.Mesh(bladeGeo, tipMat);
+    b2.rotation.z = Math.PI / 2;
+    propGroup.add(b1, b2);
+    this.airplanePropeller = propGroup;
+
+    this.airplaneGroup.add(fuselage, nose, cockpit, wing, tipL, tipR, tailWing, fin, propGroup);
+    this.airplaneGroup.visible = false;
+
+    this.sharedGeos.push(fuselageGeo, noseGeo, cockpitGeo, wingGeo, tipGeo, tailWingGeo, finGeo, bladeGeo);
+    this.sharedMats.push(bodyMat, accentMat, tipMat, glassMat);
+  }
+
+  /** Đèn lồng pháo hoa 3D bắn vòng cung từ ô Lễ Hội (16) tới nhà mục tiêu */
+  private buildFestivalRocketMesh(): void {
+    const orbGeo = new THREE.SphereGeometry(0.24, 10, 8);
+    const haloGeo = new THREE.RingGeometry(0.28, 0.46, 16);
+    const orb = new THREE.Mesh(orbGeo, this.lanternGlowMat);
+    const halo = new THREE.Mesh(haloGeo, this.festivalInnerMat);
+    this.festivalRocketGroup.add(orb, halo);
+    this.festivalRocketGroup.visible = false;
+    this.sharedGeos.push(orbGeo, haloGeo);
   }
 
   private buildBoardBase(): void {
@@ -1175,7 +1270,7 @@ export class BoardScene {
       (gltf) => {
         this.petLoading.delete(key);
         if (this.disposed) return;
-        const proto = normalizePrototype(gltf.scene, 0.76, { castShadow: true });
+        const proto = normalizePrototype(gltf.scene, 1.08, { castShadow: true });
         this.petPrototypes.set(key, proto);
         for (const tv of this.tokens.values()) {
           if (tv.tokenKey === key) {
@@ -1345,6 +1440,7 @@ export class BoardScene {
     this.startLeds.length = 0;
     this.runwayLights.length = 0;
     this.festivalLanterns.length = 0;
+    this.festivalCornerRings.length = 0;
 
     // 1) Ô 0 — XUẤT PHÁT: Cổng chào vàng rực đặt NGAY GIỮA Ô
     const st = this.tileLayouts[START_INDEX];
@@ -1383,33 +1479,70 @@ export class BoardScene {
     sb.position.set(jl.x + 0.14, SURFACE_Y + 0.86, jl.z + 0.14);
     this.landmarkLayer.add(sr, sb);
 
-    // 3) Ô 16 — LỄ HỘI: Mái che + đèn lồng + sao lấp lánh ngay GIỮA Ô
+    // 3) Ô 16 — LỄ HỘI: Lung linh, rực rỡ sắc màu với mái che, 2 vòng hào quang sàn, 8 đèn lồng, dây cờ tam giác & 8 sao lấp lánh
     const fs = this.tileLayouts[FESTIVAL_INDEX];
-    this.place(this.landmarkLayer, 'awningWide', fs.x, SURFACE_Y, fs.z, Math.PI / 4, 1.18);
-    const lanGeo = new THREE.SphereGeometry(0.14, 10, 8);
-    const lanColors = ['#fde047', '#f472b6', '#fb923c', '#a78bfa'];
+    this.place(this.landmarkLayer, 'awningWide', fs.x, SURFACE_Y, fs.z, Math.PI / 4, 1.24);
+
+    // 2 vòng hào quang đồng tâm phát sáng dưới chân ô Lễ Hội
+    const fRingInnerGeo = new THREE.RingGeometry(0.76, 0.94, 32);
+    fRingInnerGeo.rotateX(-Math.PI / 2);
+    const fRingOuterGeo = new THREE.RingGeometry(1.0, 1.16, 32);
+    fRingOuterGeo.rotateX(-Math.PI / 2);
+    const fRingInnerMat = new THREE.MeshBasicMaterial({ color: '#fde047', transparent: true, opacity: 0.88, depthWrite: false });
+    const fRingOuterMat = new THREE.MeshBasicMaterial({ color: '#ec4899', transparent: true, opacity: 0.72, depthWrite: false });
+    const fRingInner = new THREE.Mesh(fRingInnerGeo, fRingInnerMat);
+    fRingInner.position.set(fs.x, SURFACE_Y + 0.036, fs.z);
+    const fRingOuter = new THREE.Mesh(fRingOuterGeo, fRingOuterMat);
+    fRingOuter.position.set(fs.x, SURFACE_Y + 0.034, fs.z);
+    this.festivalCornerRings.push(fRingInner, fRingOuter);
+    this.landmarkLayer.add(fRingInner, fRingOuter);
+
+    // 8 đèn lồng đa sắc bay lơ lửng + 8 cờ tam giác sắc màu quanh vành
+    const lanGeo = new THREE.SphereGeometry(0.15, 10, 8);
+    const pennantGeo = new THREE.ConeGeometry(0.11, 0.24, 3);
+    pennantGeo.rotateX(Math.PI);
+    const lanColors = ['#fde047', '#f472b6', '#fb923c', '#a78bfa', '#38bdf8', '#4ade80', '#fb7185', '#facc15'];
     lanColors.forEach((col, i) => {
-      const m = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.78 });
+      const m = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.98 });
       this.sharedMats.push(m);
       const sp = new THREE.Mesh(lanGeo, m);
-      sp.scale.set(1, 1.2, 1);
-      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      sp.position.set(fs.x + Math.cos(ang) * 0.42, SURFACE_Y + 1.24 + (i % 2) * 0.12, fs.z + Math.sin(ang) * 0.42);
+      sp.scale.set(1, 1.24, 1);
+      const ang = (i / lanColors.length) * Math.PI * 2 + Math.PI / 8;
+      const r = i % 2 === 0 ? 0.62 : 0.78;
+      sp.position.set(fs.x + Math.cos(ang) * r, SURFACE_Y + 1.2 + (i % 2) * 0.22, fs.z + Math.sin(ang) * r);
       this.festivalLanterns.push(sp);
       this.landmarkLayer.add(sp);
+
+      const pen = new THREE.Mesh(pennantGeo, m);
+      pen.position.set(fs.x + Math.cos(ang) * 0.88, SURFACE_Y + 0.82, fs.z + Math.sin(ang) * 0.88);
+      pen.rotation.y = -ang;
+      this.landmarkLayer.add(pen);
     });
+
     const cornerStars = new THREE.Group();
-    cornerStars.position.set(fs.x, SURFACE_Y + 1.26, fs.z);
-    for (let s = 0; s < 4; s++) {
-      const sp = new THREE.Sprite(this.glitterStarMat);
-      const ang = (s / 4) * Math.PI * 2;
-      sp.position.set(Math.cos(ang) * 0.68, (s % 2) * 0.3, Math.sin(ang) * 0.68);
-      sp.scale.setScalar(0.32);
+    cornerStars.position.set(fs.x, SURFACE_Y + 1.38, fs.z);
+    for (let s = 0; s < 8; s++) {
+      const starCol = lanColors[s % lanColors.length];
+      const sm = new THREE.SpriteMaterial({
+        map: this.glitterStarMat.map,
+        color: starCol,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      this.sharedMats.push(sm);
+      const sp = new THREE.Sprite(sm);
+      const ang = (s / 8) * Math.PI * 2;
+      sp.position.set(Math.cos(ang) * (0.72 + (s % 2) * 0.22), (s % 3) * 0.24, Math.sin(ang) * (0.72 + (s % 2) * 0.22));
+      sp.scale.setScalar(s % 2 === 0 ? 0.44 : 0.32);
       cornerStars.add(sp);
     }
     cornerStars.visible = !this.ultraLight;
     this.festivalCornerStars = cornerStars;
     this.landmarkLayer.add(cornerStars);
+    this.sharedGeos.push(fRingInnerGeo, fRingOuterGeo, pennantGeo);
+    this.sharedMats.push(fRingInnerMat, fRingOuterMat);
 
     // 4) Ô 24 — SÂN BAY: Nhà ga ngay GIỮA Ô + đài kiểm soát bên cánh & đèn đường băng
     const ap = this.tileLayouts[AIRPORT_INDEX];
@@ -1449,12 +1582,12 @@ export class BoardScene {
     if (proto) {
       bodyHolder.add(proto.clone(true));
     } else {
-      const bodyGeo = new THREE.SphereGeometry(0.24, 12, 10);
+      const bodyGeo = new THREE.SphereGeometry(0.34, 12, 10);
       const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.45 });
       this.sharedGeos.push(bodyGeo);
       this.sharedMats.push(bodyMat);
       const fallback = new THREE.Mesh(bodyGeo, bodyMat);
-      fallback.position.y = 0.24;
+      fallback.position.y = 0.34;
       bodyHolder.add(fallback);
       this.ensurePetLoaded(tokenKey);
     }
@@ -1501,13 +1634,13 @@ export class BoardScene {
         ];
         [lx, lz] = cornerSpread[slotIndex % 4];
       } else if (totalOnCell === 2) {
-        [lx, lz] = [slotIndex % 2 === 0 ? -0.38 : 0.38, PAWN_LANE_Z];
+        [lx, lz] = [slotIndex % 2 === 0 ? -0.36 : 0.36, 0];
       } else {
         const spread: [number, number][] = [
-          [-0.4, PAWN_LANE_Z - 0.14],
-          [0.4, PAWN_LANE_Z - 0.14],
-          [-0.4, PAWN_LANE_Z + 0.12],
-          [0.4, PAWN_LANE_Z + 0.12],
+          [-0.34, -0.24],
+          [0.34, -0.24],
+          [-0.34, 0.24],
+          [0.34, 0.24],
         ];
         [lx, lz] = spread[slotIndex % 4];
       }
@@ -1637,7 +1770,7 @@ export class BoardScene {
     cap.position.set(0.32, 0.84, lotZ - 0.12);
     grp.add(lh, cap);
 
-    const badge = this.getBadgeSprite('🏖️ RESORT', isBlackout ? '#334155' : ownerColor, isFestival ? '#fef08a' : '#2d2016');
+    const badge = this.getBadgeSprite('RESORT', isBlackout ? '#334155' : ownerColor, isFestival ? '#fef08a' : '#2d2016');
     badge.scale.set(0.82, 0.28, 1);
     badge.position.set(0, 1.15, lotZ);
     grp.add(badge);
@@ -1724,7 +1857,7 @@ export class BoardScene {
           grp.position.set(layout.x, SURFACE_Y, layout.z);
           grp.rotation.y = layout.rotY;
           if (isBlackout) {
-            const zSprite = this.getBadgeSprite(`⚡ ${p.blackoutTurns}`, '#312e81', '#a5b4fc', '#fde047');
+            const zSprite = this.getBadgeSprite(`CÚP ${p.blackoutTurns}V`, '#312e81', '#a5b4fc', '#fde047');
             zSprite.scale.set(0.76, 0.29, 1);
             zSprite.position.set(0, 1.48, LOT_Z);
             grp.add(zSprite);
@@ -1804,20 +1937,20 @@ export class BoardScene {
               badgeY = 0.4 + levelScale * 1.02;
             }
 
-            const starLabel = isHotel ? '🏨 KS' : '★'.repeat(p.houses);
+            const starLabel = isHotel ? 'KS' : `Lv${p.houses}`;
             const lvlSprite = this.getBadgeSprite(
               starLabel,
               isBlackout ? '#334155' : isHotel ? '#b45309' : ownerColor,
               isHotel || isFestival ? '#fef08a' : '#2d2016',
             );
-            lvlSprite.scale.set(isHotel ? 0.88 : 0.74, isHotel ? 0.32 : 0.27, 1);
+            lvlSprite.scale.set(isHotel ? 0.78 : 0.68, isHotel ? 0.3 : 0.26, 1);
             lvlSprite.position.set(0, badgeY, lotZ);
             grp.add(lvlSprite);
           }
 
           if (isBlackout) {
-            const zSprite = this.getBadgeSprite(`⚡ ${p.blackoutTurns}`, '#312e81', '#a5b4fc', '#fde047');
-            zSprite.scale.set(0.76, 0.29, 1);
+            const zSprite = this.getBadgeSprite(`CÚP ${p.blackoutTurns}V`, '#312e81', '#a5b4fc', '#fde047');
+            zSprite.scale.set(0.78, 0.29, 1);
             zSprite.position.set(0, badgeY + (p.houses > 0 ? 0.34 : 0.08), lotZ);
             grp.add(zSprite);
           }
@@ -1910,7 +2043,7 @@ export class BoardScene {
         this.activeRing.position.x = tv.group.position.x;
         this.activeRing.position.z = tv.group.position.z;
         this.activeArrow.visible = true;
-        this.activeArrow.position.set(tv.group.position.x, SURFACE_Y + 1.08, tv.group.position.z);
+        this.activeArrow.position.set(tv.group.position.x, SURFACE_Y + 1.48, tv.group.position.z);
       }
     } else {
       this.activeRing.visible = false;
@@ -2005,13 +2138,18 @@ export class BoardScene {
         if (this.jailSirenBlue) this.jailSirenBlue.emissiveIntensity = fl ? 0.18 : 1.15;
       }
 
-      // Đèn lồng LỄ HỘI bập bềnh ấm áp + sao lấp lánh xoay quanh mái vòm ô 16
+      // Đèn lồng LỄ HỘI bập bềnh ấm áp + 2 vòng hào quang sàn + sao lấp lánh xoay quanh ô 16
       for (let i = 0; i < this.festivalLanterns.length; i++) {
         const lan = this.festivalLanterns[i];
-        lan.position.y = SURFACE_Y + 1.24 + (i % 2) * 0.12 + Math.sin(this.ambientClock * 2.2 + i) * 0.06;
+        lan.position.y = SURFACE_Y + 1.2 + (i % 2) * 0.22 + Math.sin(this.ambientClock * 2.5 + i * 0.8) * 0.08;
+      }
+      if (this.festivalCornerRings.length >= 2) {
+        const cp = 0.5 + 0.5 * Math.sin(this.ambientClock * 3.2);
+        this.festivalCornerRings[0].scale.setScalar(0.95 + cp * 0.14);
+        this.festivalCornerRings[1].scale.setScalar(0.97 + (1 - cp) * 0.16);
       }
       if (this.festivalCornerStars && this.festivalCornerStars.visible) {
-        this.festivalCornerStars.rotation.y += 0.12;
+        this.festivalCornerStars.rotation.y += 0.16;
       }
 
       // Đèn đường băng SÂN BAY chạy nối đuôi nhau + đài kiểm soát chớp tín hiệu
@@ -2118,6 +2256,47 @@ export class BoardScene {
     this.requestRender();
   }
 
+  emitDemolishBurst(cellIndex: number): void {
+    if (this.ultraLight || !this.tileLayouts[cellIndex]) return;
+    const l = this.tileLayouts[cellIndex];
+    this.particles.emitDemolishBurst(l.x, SURFACE_Y, l.z);
+    this.requestRender();
+  }
+
+  emitBlackoutBurst(cellIndex: number): void {
+    if (this.ultraLight || !this.tileLayouts[cellIndex]) return;
+    const l = this.tileLayouts[cellIndex];
+    this.particles.emitBlackoutBurst(l.x, SURFACE_Y, l.z);
+    this.requestRender();
+  }
+
+  /** Hiệu ứng 3D bắn đèn lồng pháo hoa vòng cung từ ô góc Lễ Hội (16) tới căn nhà đích */
+  playFestivalLaunch(targetCell: number): Promise<void> {
+    if (this.ultraLight || !this.tileLayouts[targetCell]) return Promise.resolve();
+    if (this.festivalLaunchAnim) {
+      this.festivalLaunchAnim.resolve();
+      this.festivalLaunchAnim = null;
+    }
+    const fromL = this.tileLayouts[FESTIVAL_INDEX];
+    const toL = this.tileLayouts[targetCell];
+    const fromPos = new THREE.Vector3(fromL.x, SURFACE_Y + 1.25, fromL.z);
+    const toPos = new THREE.Vector3(toL.x, SURFACE_Y + 0.95, toL.z);
+    this.festivalRocketGroup.position.copy(fromPos);
+    this.festivalRocketGroup.visible = true;
+    return new Promise((resolve) => {
+      this.festivalLaunchAnim = {
+        startTime: performance.now(),
+        durationMs: 620,
+        fromPos,
+        toPos,
+        targetCell,
+        lastTrailAt: 0,
+        resolve,
+      };
+      this.requestRender();
+    });
+  }
+
   setSelectedCell(cellIndex: number | null): void {
     if (cellIndex === null || !this.tileLayouts[cellIndex]) {
       this.selectRing.visible = false;
@@ -2204,7 +2383,7 @@ export class BoardScene {
       const fromPos = tv.group.position.clone();
       const toPos = this.getSlotWorldPos(to, 0, 1, to === JAIL_INDEX && mode === 'jump');
       if (mode === 'fly') {
-        const dur = Math.round((this.ultraLight ? 320 : 920) * speedFactor);
+        const dur = Math.round((this.ultraLight ? 420 : 1280) * speedFactor);
         tv.targetCell = to;
         tv.anim = { mode: 'fly', path: [from, to], startTime: performance.now(), stepMs: dur, totalMs: dur, lastStepIdx: -1, lastTrailAt: 0, fromPos, toPos, resolve };
       } else if (mode === 'jump') {
@@ -2261,7 +2440,7 @@ export class BoardScene {
   getPlayerScreenPosition(playerId: string): { x: number; y: number } | null {
     const tv = this.tokens.get(playerId);
     if (!tv || tv.bankrupt) return null;
-    this._tmpVecB.set(tv.group.position.x, SURFACE_Y + 1.12, tv.group.position.z);
+    this._tmpVecB.set(tv.group.position.x, SURFACE_Y + 1.48, tv.group.position.z);
     this.boardRoot.localToWorld(this._tmpVecB);
     this._tmpVecB.project(this.camera);
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -2407,9 +2586,14 @@ export class BoardScene {
       const elapsed = now - a.startTime;
       if (elapsed >= a.totalMs) {
         tv.group.position.copy(a.toPos);
-        tv.group.rotation.y = this.tileLayouts[tv.targetCell].rotY;
-        tv.bodyHolder.position.y = 0.022;
+        tv.group.rotation.set(0, this.tileLayouts[tv.targetCell].rotY, 0);
+        tv.bodyHolder.position.set(0, 0.022, 0);
+        tv.bodyHolder.rotation.set(0, 0, 0);
         tv.bodyHolder.scale.setScalar(1);
+        if (a.mode === 'fly') {
+          this.airplaneGroup.visible = false;
+          if (!this.ultraLight) this.particles.emitStepDust(a.toPos.x, SURFACE_Y, a.toPos.z);
+        }
         tv.currentCell = tv.targetCell;
         const done = a.resolve;
         tv.anim = null;
@@ -2420,19 +2604,42 @@ export class BoardScene {
       animating = true;
       if (a.mode === 'fly') {
         const t = elapsed / a.totalMs;
-        tv.group.position.lerpVectors(a.fromPos, a.toPos, t);
-        tv.group.position.y = SURFACE_Y + Math.sin(t * Math.PI) * 4.2;
-        tv.bodyHolder.scale.set(0.96, 1.1, 0.96);
-        tv.group.rotation.y = Math.atan2(a.toPos.x - a.fromPos.x, a.toPos.z - a.fromPos.z);
-        if (!this.ultraLight && now - a.lastTrailAt > 48) {
+        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+        const arcY = Math.sin(t * Math.PI) * 4.5;
+        this._tmpVecC.lerpVectors(a.fromPos, a.toPos, ease);
+        this._tmpVecC.y = SURFACE_Y + arcY;
+
+        const yaw = Math.atan2(a.toPos.x - a.fromPos.x, a.toPos.z - a.fromPos.z);
+        const pitch = -Math.cos(t * Math.PI) * 0.36;
+        const bank = Math.sin(t * Math.PI * 2) * 0.22;
+
+        // Hiện máy bay 3D đón & chở con vật bay vòng cung rồi đáp xuống
+        this.airplaneGroup.visible = true;
+        this.airplaneGroup.position.copy(this._tmpVecC);
+        this.airplaneGroup.position.y += 0.18;
+        this.airplaneGroup.rotation.set(pitch, yaw, bank);
+        if (this.airplanePropeller) this.airplanePropeller.rotation.z += 0.65;
+
+        tv.group.position.copy(this._tmpVecC);
+        tv.group.position.y += t > 0.85 ? (1 - (t - 0.85) / 0.15) * 0.42 : 0.42;
+        tv.group.rotation.y = yaw;
+        tv.bodyHolder.scale.setScalar(0.86);
+        tv.bodyHolder.rotation.set(0, 0, 0);
+
+        if (!this.ultraLight && now - a.lastTrailAt > 44) {
           a.lastTrailAt = now;
-          this.particles.emitFlightTrail(tv.group.position.x, tv.group.position.y, tv.group.position.z);
+          this.particles.emitAirplaneContrail(
+            this._tmpVecC.x - Math.sin(yaw) * 0.9,
+            this._tmpVecC.y + 0.16,
+            this._tmpVecC.z - Math.cos(yaw) * 0.9,
+          );
         }
       } else if (a.mode === 'jump') {
         const t = elapsed / a.totalMs;
         tv.group.position.lerpVectors(a.fromPos, a.toPos, t);
         tv.group.position.y = SURFACE_Y + Math.sin(t * Math.PI) * 2.4;
         tv.bodyHolder.scale.set(0.92, 1.15, 0.92);
+        tv.bodyHolder.rotation.set(0, 0, 0);
       } else {
         const segFloat = elapsed / a.stepMs;
         const segIdx = Math.min(a.path.length - 2, Math.floor(segFloat));
@@ -2449,25 +2656,36 @@ export class BoardScene {
         const localT = segFloat - segIdx;
         const p1 = this.getWalkWaypoint(fromIdx);
         const p2 = this.getWalkWaypoint(toIdx);
-        if (localT < 0.85) {
-          const u = localT / 0.85;
-          tv.group.position.x = p1.x + (p2.x - p1.x) * u;
-          tv.group.position.z = p1.z + (p2.z - p1.z) * u;
-          const hop = Math.sin(u * Math.PI);
-          tv.group.position.y = SURFACE_Y + hop * 0.86;
-          const sy = 0.84 + hop * 0.34;
-          const sxz = 1 / Math.sqrt(sy);
-          tv.bodyHolder.scale.set(sxz, sy, sxz);
-        } else {
-          const landT = (localT - 0.85) / 0.15;
-          tv.group.position.x = p2.x;
-          tv.group.position.z = p2.z;
-          tv.group.position.y = SURFACE_Y;
-          const sy = 1 - Math.sin(landT * Math.PI) * 0.18;
-          const sxz = 1 / Math.sqrt(sy);
-          tv.bodyHolder.scale.set(sxz, sy, sxz);
-        }
-        tv.group.rotation.y = Math.atan2(p2.x - p1.x, p2.z - p1.z);
+        const dx = p2.x - p1.x;
+        const dz = p2.z - p1.z;
+        const segYaw = Math.atan2(dx, dz);
+        const segLen = Math.hypot(dx, dz) || 1;
+        const perpX = -dz / segLen;
+        const perpZ = dx / segLen;
+        this.applyPetWalkMotion(tv, localT, p1, p2, segYaw, perpX, perpZ);
+      }
+    }
+
+    if (this.festivalLaunchAnim) {
+      const fl = this.festivalLaunchAnim;
+      const t = Math.min(1, (now - fl.startTime) / fl.durationMs);
+      animating = true;
+      this.festivalRocketGroup.position.lerpVectors(fl.fromPos, fl.toPos, t);
+      this.festivalRocketGroup.position.y += Math.sin(t * Math.PI) * 3.1;
+      this.festivalRocketGroup.rotation.z += 0.25;
+      if (!this.ultraLight && now - fl.lastTrailAt > 36) {
+        fl.lastTrailAt = now;
+        this.particles.emitFlightTrail(
+          this.festivalRocketGroup.position.x,
+          this.festivalRocketGroup.position.y,
+          this.festivalRocketGroup.position.z,
+        );
+      }
+      if (t >= 1) {
+        this.festivalRocketGroup.visible = false;
+        const done = fl.resolve;
+        this.festivalLaunchAnim = null;
+        done();
       }
     }
 
@@ -2531,7 +2749,7 @@ export class BoardScene {
         const sy = 0.94 + hop * 0.14;
         const sxz = 1 / Math.sqrt(sy);
         tv.bodyHolder.scale.set(sxz, sy, sxz);
-        this.activeArrow.position.set(tv.group.position.x, SURFACE_Y + 1.05 + hop * 0.16, tv.group.position.z);
+        this.activeArrow.position.set(tv.group.position.x, SURFACE_Y + 1.44 + hop * 0.16, tv.group.position.z);
         this.activeArrow.rotation.y = t * Math.PI * 2;
       }
     }
@@ -2584,6 +2802,155 @@ export class BoardScene {
 
     if (animating) this.requestRender();
   };
+
+  /** 14 kiểu di chuyển riêng biệt, Zero GC cho từng con vật trong PET_CATALOG */
+  private applyPetWalkMotion(
+    tv: TokenVisual,
+    localT: number,
+    p1: { x: number; z: number },
+    p2: { x: number; z: number },
+    segYaw: number,
+    perpX: number,
+    perpZ: number,
+  ): void {
+    const bh = tv.bodyHolder;
+    bh.position.set(0, 0.022, 0);
+    bh.rotation.set(0, 0, 0);
+    bh.scale.setScalar(1);
+
+    if (localT >= 0.86) {
+      const landT = (localT - 0.86) / 0.14;
+      tv.group.position.set(p2.x, SURFACE_Y, p2.z);
+      tv.group.rotation.y = segYaw;
+      const squashAmp = tv.tokenKey === 'koala' ? 0.28 : tv.tokenKey === 'bunny' ? 0.24 : 0.16;
+      const sy = 1 - Math.sin(landT * Math.PI) * squashAmp;
+      const sxz = 1 / Math.sqrt(sy);
+      bh.scale.set(sxz, sy, sxz);
+      return;
+    }
+
+    const u = localT / 0.86;
+    const hop = Math.sin(u * Math.PI);
+    let x = p1.x + (p2.x - p1.x) * u;
+    let z = p1.z + (p2.z - p1.z) * u;
+    let y = SURFACE_Y + hop * 0.85;
+    let yaw = segYaw;
+
+    switch (tv.tokenKey) {
+      case 'fox': {
+        // Bật vồ nhanh gọn, chúi người về trước
+        y = SURFACE_Y + hop * 0.96;
+        bh.rotation.x = 0.34 * hop;
+        const sy = 0.88 + hop * 0.28;
+        bh.scale.set(1 / Math.sqrt(sy), sy, 1 / Math.sqrt(sy));
+        break;
+      }
+      case 'duck': {
+        // Lạch bạch thấp, lắc trái-phải mạnh
+        y = SURFACE_Y + hop * 0.34;
+        bh.rotation.z = Math.sin(u * Math.PI * 4) * 0.34;
+        yaw += Math.sin(u * Math.PI * 4) * 0.22;
+        break;
+      }
+      case 'panda': {
+        // Lăn tròn lộn nhào 360° về phía trước
+        y = SURFACE_Y + hop * 0.44;
+        bh.position.y = 0.36;
+        bh.rotation.x = u * Math.PI * 2;
+        break;
+      }
+      case 'penguin': {
+        // Chúi bụng trượt mượt sát mặt bàn
+        y = SURFACE_Y + hop * 0.16;
+        bh.rotation.x = 1.12 * hop;
+        bh.rotation.z = Math.sin(u * Math.PI * 3) * 0.18;
+        break;
+      }
+      case 'cat': {
+        // Nhảy vòng cung uyển chuyển cao
+        y = SURFACE_Y + hop * 1.15;
+        bh.rotation.x = -Math.cos(u * Math.PI) * 0.28;
+        const sy = 0.92 + hop * 0.24;
+        bh.scale.set(1 / Math.sqrt(sy), sy, 1 / Math.sqrt(sy) * (1 + hop * 0.18));
+        break;
+      }
+      case 'dog': {
+        // Chạy nhảy nhấp 2 nhịp vui vẻ mỗi ô
+        y = SURFACE_Y + Math.abs(Math.sin(u * Math.PI * 2)) * 0.56;
+        bh.rotation.z = Math.sin(u * Math.PI * 4) * 0.2;
+        break;
+      }
+      case 'bunny': {
+        // Bật lò xo cực cao kèm co giãn mạnh
+        const tallHop = Math.pow(Math.max(0, hop), 0.72);
+        y = SURFACE_Y + tallHop * 1.36;
+        const sy = 0.72 + tallHop * 0.52;
+        bh.scale.set(1 / Math.sqrt(sy), sy, 1 / Math.sqrt(sy));
+        break;
+      }
+      case 'axolotl': {
+        // Bơi lượn sóng hình chữ S lơ lửng
+        const sway = Math.sin(u * Math.PI * 2) * 0.22;
+        x += perpX * sway;
+        z += perpZ * sway;
+        y = SURFACE_Y + 0.22 + hop * 0.32;
+        bh.rotation.z = Math.cos(u * Math.PI * 2) * 0.28;
+        break;
+      }
+      case 'dragon': {
+        // Vỗ cánh lượn bay cao
+        y = SURFACE_Y + 0.18 + hop * 1.3 + Math.sin(u * Math.PI * 6) * 0.1;
+        bh.rotation.z = Math.sin(u * Math.PI * 2) * 0.26;
+        break;
+      }
+      case 'unicorn': {
+        // Nhảy xoay 360° lấp lánh trên không
+        y = SURFACE_Y + hop * 1.12;
+        bh.rotation.y = u * Math.PI * 2;
+        break;
+      }
+      case 'tiger': {
+        // Thu người nén lực rồi vồ bật mạnh về phía trước
+        if (u < 0.24) {
+          const c = u / 0.24;
+          x = p1.x;
+          z = p1.z;
+          y = SURFACE_Y;
+          bh.scale.set(1 + c * 0.18, 1 - c * 0.28, 1 + c * 0.18);
+        } else {
+          const p = (u - 0.24) / 0.76;
+          x = p1.x + (p2.x - p1.x) * p;
+          z = p1.z + (p2.z - p1.z) * p;
+          const ph = Math.sin(p * Math.PI);
+          y = SURFACE_Y + ph * 0.88;
+          bh.rotation.x = 0.32 * ph;
+        }
+        break;
+      }
+      case 'koala': {
+        // Lắc lư ngủ gật, nhảy chậm thấp rồi rơi bịch êm
+        y = SURFACE_Y + hop * 0.42;
+        bh.rotation.z = Math.sin(u * Math.PI * 2) * 0.24;
+        break;
+      }
+      case 'parrot': {
+        // Vỗ cánh bay dập dềnh nhanh
+        y = SURFACE_Y + 0.2 + hop * 0.78 + Math.abs(Math.sin(u * Math.PI * 8)) * 0.16;
+        bh.rotation.z = Math.sin(u * Math.PI * 4) * 0.32;
+        break;
+      }
+      case 'crab': {
+        // Quay ngang 90°, bò ngang 3 bước nhấp nhanh
+        y = SURFACE_Y + Math.abs(Math.sin(u * Math.PI * 3)) * 0.24;
+        bh.rotation.y = Math.PI / 2;
+        bh.rotation.x = Math.sin(u * Math.PI * 6) * 0.22;
+        break;
+      }
+    }
+
+    tv.group.position.set(x, y, z);
+    tv.group.rotation.y = yaw;
+  }
 
   private onPointerDown = (e: PointerEvent): void => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -2658,6 +3025,12 @@ export class BoardScene {
     }
     this.particles.dispose();
     if (this.diceAnim?.resolve) this.diceAnim.resolve();
+    if (this.festivalLaunchAnim) {
+      this.festivalLaunchAnim.resolve();
+      this.festivalLaunchAnim = null;
+    }
+    this.airplaneGroup.visible = false;
+    this.festivalRocketGroup.visible = false;
     for (const tv of this.tokens.values()) {
       if (tv.anim?.resolve) tv.anim.resolve();
     }

@@ -8,53 +8,6 @@ import { BOARD, GROUP_COLORS, formatMoney, type Cell } from '../../../shared/boa
 const FONT_HEAD = "'Baloo 2', 'Be Vietnam Pro', system-ui, sans-serif";
 const FONT_BODY = "'Be Vietnam Pro', 'Baloo 2', system-ui, sans-serif";
 
-function loadImage(url: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.decoding = 'async';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = url;
-  });
-}
-
-function wrapText(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  maxLines = 2,
-): string[] {
-  const words = text.split(/\s+/);
-  const lines: string[] = [];
-  let current = '';
-
-  for (const word of words) {
-    const test = current ? `${current} ${word}` : word;
-    if (ctx.measureText(test).width <= maxWidth) {
-      current = test;
-    } else {
-      if (current) lines.push(current);
-      current = word;
-      if (lines.length === maxLines - 1) break;
-    }
-  }
-  if (current) {
-    const remainingIdx = lines.join(' ').split(/\s+/).filter(Boolean).length;
-    const rest = words.slice(remainingIdx).join(' ');
-    lines.push(rest || current);
-  }
-  if (lines.length > maxLines) lines.length = maxLines;
-  const last = lines.length - 1;
-  if (last >= 0 && ctx.measureText(lines[last]).width > maxWidth) {
-    let s = lines[last];
-    while (s.length > 2 && ctx.measureText(s + '…').width > maxWidth) {
-      s = s.slice(0, -1);
-    }
-    lines[last] = s + '…';
-  }
-  return lines;
-}
-
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -76,32 +29,19 @@ export class TextureLibrary {
   readonly textures: THREE.CanvasTexture[] = [];
   private readonly tileCache = new Map<number, THREE.CanvasTexture>();
   private readonly badgeCache = new Map<string, THREE.CanvasTexture>();
-  private readonly images = new Map<string, HTMLImageElement>();
 
   async preloadAssets(): Promise<void> {
-    const paths = new Set<string>();
-    for (const c of BOARD) {
-      if (c.icon) paths.add(`/assets/emoji/${c.icon}.png`);
+    if (typeof document !== 'undefined' && document.fonts) {
+      await Promise.race([
+        Promise.all([
+          document.fonts.ready,
+          document.fonts.load(`800 64px 'Baloo 2'`),
+          document.fonts.load(`900 56px 'Be Vietnam Pro'`),
+          document.fonts.load(`800 40px 'Be Vietnam Pro'`),
+        ]).catch(() => undefined),
+        new Promise((r) => window.setTimeout(r, 2000)),
+      ]);
     }
-    const fontWait =
-      typeof document !== 'undefined' && document.fonts
-        ? Promise.race([
-            Promise.all([
-              document.fonts.ready,
-              document.fonts.load(`800 64px 'Baloo 2'`),
-              document.fonts.load(`900 56px 'Be Vietnam Pro'`),
-              document.fonts.load(`800 40px 'Be Vietnam Pro'`),
-            ]).catch(() => undefined),
-            new Promise((r) => window.setTimeout(r, 2000)),
-          ])
-        : Promise.resolve();
-    await Promise.all([
-      fontWait,
-      ...Array.from(paths).map(async (url) => {
-        const img = await loadImage(url);
-        if (img) this.images.set(url, img);
-      }),
-    ]);
   }
 
   private register(canvas: HTMLCanvasElement, anisotropy = 4): THREE.CanvasTexture {
@@ -200,12 +140,12 @@ export class TextureLibrary {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 44px ${FONT_HEAD}`;
-    ctx.lineWidth = 8;
+    ctx.font = `900 52px ${FONT_HEAD}`;
+    ctx.lineWidth = 9;
     ctx.strokeStyle = '#451a03';
-    ctx.strokeText('✨ x2 LỄ HỘI ✨', W / 2, H / 2 + 2);
+    ctx.strokeText('x2 LỄ HỘI', W / 2, H / 2 + 2);
     ctx.fillStyle = '#fef9c3';
-    ctx.fillText('✨ x2 LỄ HỘI ✨', W / 2, H / 2 + 2);
+    ctx.fillText('x2 LỄ HỘI', W / 2, H / 2 + 2);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -217,116 +157,100 @@ export class TextureLibrary {
     return tex;
   }
 
-  private drawBeachPattern(ctx: CanvasRenderingContext2D, W: number, H: number, flipReadable: boolean): void {
+  private drawBeachPattern(ctx: CanvasRenderingContext2D, W: number, H: number): void {
     const bg = ctx.createLinearGradient(0, 0, 0, H);
-    bg.addColorStop(0, '#e0f2fe');
-    bg.addColorStop(0.45, '#bae6fd');
+    bg.addColorStop(0, '#bae6fd');
+    bg.addColorStop(0.45, '#e0f2fe');
     bg.addColorStop(0.75, '#fef9c3');
     bg.addColorStop(1, '#fde68a');
     ctx.fillStyle = bg;
     ctx.fillRect(16, 16, W - 32, H - 32);
 
-    // Sân tròn cát vàng & sóng xanh giữa ô để đặt Resort/Hải đăng mini
-    const cy = flipReadable ? Math.round(H * 0.61) : Math.round(H * 0.38);
+    // Sân tròn cát vàng & sóng xanh ngay chính giữa ô để đặt Resort & tên Bãi Biển
+    const cy = Math.round(H * 0.5);
     ctx.save();
     ctx.beginPath();
-    ctx.arc(W / 2, cy, Math.round(W * 0.255), 0, Math.PI * 2);
-    const sea = ctx.createRadialGradient(W / 2, cy, 22, W / 2, cy, Math.round(W * 0.255));
-    sea.addColorStop(0, '#fef3c7');
-    sea.addColorStop(0.62, '#fde68a');
-    sea.addColorStop(0.84, '#38bdf8');
+    ctx.arc(W / 2, cy, Math.round(W * 0.34), 0, Math.PI * 2);
+    const sea = ctx.createRadialGradient(W / 2, cy, 32, W / 2, cy, Math.round(W * 0.34));
+    sea.addColorStop(0, '#fffbeb');
+    sea.addColorStop(0.58, '#fef3c7');
+    sea.addColorStop(0.82, '#7dd3fc');
     sea.addColorStop(1, '#0284c7');
     ctx.fillStyle = sea;
     ctx.fill();
     ctx.lineWidth = 10;
-    ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
     ctx.stroke();
     ctx.restore();
   }
 
-  private drawJailBarsGraphic(ctx: CanvasRenderingContext2D, cx: number, cy: number): void {
-    const w = 180;
-    const h = 114;
-    const x = cx - w / 2;
-    const y = cy - h / 2;
-    drawRoundedRect(ctx, x, y, w, h, 16);
-    ctx.fillStyle = '#334155';
-    ctx.fill();
-    ctx.lineWidth = 9;
-    ctx.strokeStyle = '#0f172a';
-    ctx.stroke();
-
-    ctx.strokeStyle = '#e2e8f0';
-    ctx.lineWidth = 11;
-    for (let i = 1; i <= 4; i++) {
-      const bx = x + (w / 5) * i;
-      ctx.beginPath();
-      ctx.moveTo(bx, y + 6);
-      ctx.lineTo(bx, y + h - 6);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.arc(cx - 32, y - 4, 18, Math.PI, 0);
-    ctx.fill();
-    ctx.fillStyle = '#3b82f6';
-    ctx.beginPath();
-    ctx.arc(cx + 32, y - 4, 18, Math.PI, 0);
-    ctx.fill();
-  }
-
-  private drawNameAndPriceOuter(
+  /** Vẽ tên tỉnh/ô ngay chính GIỮA ô, mỗi dòng 1 từ (trừ TP.HCM giữ 1 dòng), chữ siêu to rõ để khi xây nhà sẽ đè lên */
+  private drawCenteredWordPerLine(
     ctx: CanvasRenderingContext2D,
     W: number,
-    yTop: number,
-    h: number,
+    centerY: number,
     name: string,
-    price: number | undefined,
+    maxWidth = W - 76,
+    color = '#090603',
+  ): void {
+    const trimmed = name.trim();
+    const lines = trimmed === 'TP.HCM' ? ['TP.HCM'] : trimmed.split(/\s+/).filter(Boolean);
+    let fontSize = lines.length === 1 ? 156 : lines.length === 2 ? 142 : 112;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+
+    // Thu cỡ chữ nhẹ nếu có từ dài vượt bề ngang ô
+    while (fontSize > 78) {
+      ctx.font = `900 ${fontSize}px ${FONT_BODY}`;
+      const widest = Math.max(...lines.map((l) => ctx.measureText(l).width));
+      if (widest <= maxWidth) break;
+      fontSize -= 6;
+    }
+
+    ctx.font = `900 ${fontSize}px ${FONT_BODY}`;
+    const lineH = fontSize * 1.06;
+    const totalH = (lines.length - 1) * lineH;
+    const startY = centerY - totalH / 2;
+
+    lines.forEach((line, idx) => {
+      const ly = startY + idx * lineH;
+      ctx.lineWidth = 22;
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeText(line, W / 2, ly);
+      ctx.fillStyle = color;
+      ctx.fillText(line, W / 2, ly);
+    });
+  }
+
+  /** Vẽ pill giá tiền / nhãn phụ nằm gọn ở mép ngoài ô */
+  private drawOuterPricePill(
+    ctx: CanvasRenderingContext2D,
+    W: number,
+    pillY: number,
+    text: string,
     pillBg: string,
     pillBorder: string,
+    fontSize = 72,
   ): void {
-    drawRoundedRect(ctx, 22, yTop, W - 44, h, 36);
-    ctx.fillStyle = '#ffffff';
+    const pillW = 456;
+    const pillH = 112;
+    drawRoundedRect(ctx, W / 2 - pillW / 2, pillY, pillW, pillH, 56);
+    ctx.fillStyle = pillBg;
     ctx.fill();
     ctx.lineWidth = 10;
-    ctx.strokeStyle = '#1e1610';
+    ctx.strokeStyle = pillBorder;
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fontSize = name.length <= 7 ? 114 : name.length <= 9 ? 102 : 90;
     ctx.font = `900 ${fontSize}px ${FONT_BODY}`;
-    const lines = wrapText(ctx, name, W - 56, 2);
-    const lineH = fontSize * 1.02;
-    const textCenterY = yTop + (price ? h * 0.37 : h * 0.52);
-    const startY = lines.length === 1 ? textCenterY : textCenterY - lineH * 0.44;
-    lines.forEach((line, idx) => {
-      const ly = startY + idx * lineH;
-      ctx.lineWidth = 18;
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineJoin = 'round';
-      ctx.strokeText(line, W / 2, ly);
-      ctx.fillStyle = '#090603';
-      ctx.fillText(line, W / 2, ly);
-    });
-
-    if (price) {
-      const pillW = 446;
-      const pillH = 112;
-      const pillY = yTop + h - pillH - 18;
-      drawRoundedRect(ctx, W / 2 - pillW / 2, pillY, pillW, pillH, 56);
-      ctx.fillStyle = pillBg;
-      ctx.fill();
-      ctx.lineWidth = 10;
-      ctx.strokeStyle = pillBorder;
-      ctx.stroke();
-      ctx.lineWidth = 7;
-      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-      ctx.font = `900 74px ${FONT_BODY}`;
-      ctx.strokeText(formatMoney(price), W / 2, pillY + pillH / 2 + 2);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(formatMoney(price), W / 2, pillY + pillH / 2 + 2);
-    }
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+    ctx.strokeText(text, W / 2, pillY + pillH / 2 + 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, W / 2, pillY + pillH / 2 + 2);
   }
 
   /** Vẽ hoặc lấy texture đã cache cho 1 ô (768×960 thường, 768×768 góc — siêu nét chuẩn in ấn ở góc lài 32°) */
@@ -367,8 +291,59 @@ export class TextureLibrary {
         airport: { bg: '#e0f2fe', accent: '#0369a1', title: 'SÂN BAY', sub: 'BAY TỰ DO' },
       };
       const t = theme[cell.type] ?? theme.start;
-      ctx.fillStyle = t.bg;
-      ctx.fillRect(20, 20, W - 40, H - 40);
+      if (cell.type === 'festival') {
+        const festGrad = ctx.createRadialGradient(W / 2, H / 2, 24, W / 2, H / 2, W * 0.72);
+        festGrad.addColorStop(0, '#fef9c3');
+        festGrad.addColorStop(0.38, '#fde047');
+        festGrad.addColorStop(0.7, '#fb923c');
+        festGrad.addColorStop(1, '#ec4899');
+        ctx.fillStyle = festGrad;
+        ctx.fillRect(20, 20, W - 40, H - 40);
+
+        // Tia sáng sunburst đa sắc tỏa ra từ tâm ô Lễ Hội
+        const rayColors = [
+          'rgba(255,255,255,0.45)',
+          'rgba(250,204,21,0.35)',
+          'rgba(244,114,182,0.38)',
+          'rgba(56,189,248,0.34)',
+          'rgba(167,139,250,0.36)',
+        ];
+        const rayCount = 16;
+        for (let r = 0; r < rayCount; r++) {
+          const a0 = (r / rayCount) * Math.PI * 2;
+          const a1 = ((r + 0.6) / rayCount) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(W / 2, H / 2);
+          ctx.arc(W / 2, H / 2, W * 0.74, a0, a1);
+          ctx.closePath();
+          ctx.fillStyle = rayColors[r % rayColors.length];
+          ctx.fill();
+        }
+
+        // Các chấm đèn màu dọc viền khung lễ hội
+        const dotColors = ['#fef08a', '#f472b6', '#38bdf8', '#4ade80', '#fb923c', '#c084fc'];
+        for (let d = 0; d < 8; d++) {
+          const pos = 74 + d * ((W - 148) / 7);
+          const col = dotColors[d % dotColors.length];
+          ctx.fillStyle = col;
+          for (const [dx, dy] of [
+            [pos, 46],
+            [pos, H - 46],
+            [46, pos],
+            [W - 46, pos],
+          ]) {
+            ctx.beginPath();
+            ctx.arc(dx, dy, 13, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#ffffff';
+            ctx.stroke();
+          }
+        }
+      } else {
+        ctx.fillStyle = t.bg;
+        ctx.fillRect(20, 20, W - 40, H - 40);
+      }
       ctx.strokeStyle = t.accent;
       ctx.lineWidth = 26;
       ctx.strokeRect(38, 38, W - 76, H - 76);
@@ -379,13 +354,13 @@ export class TextureLibrary {
       ctx.rotate(-Math.PI / 4);
       ctx.translate(-W / 2, -H / 2);
 
-      // Vòng bệ trang trí sáng ở tâm (bỏ icon/song sắt 2D vì asset 3D nằm ngay giữa ô)
+      // Vòng bệ trang trí sáng ở tâm
       ctx.beginPath();
       ctx.arc(W / 2, 268, 166, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillStyle = cell.type === 'festival' ? 'rgba(255, 251, 235, 0.92)' : 'rgba(255, 255, 255, 0.85)';
       ctx.fill();
-      ctx.lineWidth = 12;
-      ctx.strokeStyle = t.accent;
+      ctx.lineWidth = cell.type === 'festival' ? 16 : 12;
+      ctx.strokeStyle = cell.type === 'festival' ? '#ec4899' : t.accent;
       ctx.stroke();
 
       // Nhãn góc dạng pill đậm tương phản cực cao phía trước chân công trình
@@ -450,35 +425,37 @@ export class TextureLibrary {
         ctx.strokeText(cell.sub?.toUpperCase() ?? '', W / 2, bandY + bandH / 2 + 2);
         ctx.fillText(cell.sub?.toUpperCase() ?? '', W / 2, bandY + bandH / 2 + 2);
 
-        // Sân trống chính giữa (nơi đặt căn nhà Lv1-Lv5)
-        const lotY = flipReadable ? 372 : 168;
-        ctx.fillStyle = '#f6f1e6';
-        drawRoundedRect(ctx, 56, lotY, W - 112, 404, 36);
+        // Nền giữa ô sạch đẹp — Tên tỉnh nằm NGAY CHÍNH GIỮA Ô (mỗi dòng 1 từ, xây nhà sẽ đè lên)
+        const lotY = flipReadable ? 168 : 162;
+        const lotH = H - 332;
+        ctx.fillStyle = '#f8f3e9';
+        drawRoundedRect(ctx, 46, lotY, W - 92, lotH, 36);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(120, 96, 72, 0.28)';
+        ctx.strokeStyle = 'rgba(120, 96, 72, 0.24)';
         ctx.lineWidth = 7;
         ctx.stroke();
 
-        // Cụm chữ mép ngoài (không bao giờ bị nhà che)
-        this.drawNameAndPriceOuter(
-          ctx,
-          W,
-          flipReadable ? 22 : H - 352,
-          330,
-          cell.name,
-          cell.price,
-          '#0f766e',
-          '#064e3b',
-        );
+        this.drawCenteredWordPerLine(ctx, W, H * 0.5, cell.name, W - 96, '#090603');
+
+        // Giá tiền gọn ở mép ngoài ô
+        if (cell.price) {
+          this.drawOuterPricePill(
+            ctx,
+            W,
+            flipReadable ? 34 : H - 146,
+            formatMoney(cell.price),
+            '#0f766e',
+            '#064e3b',
+          );
+        }
       } else if (cell.type === 'beach') {
-        this.drawBeachPattern(ctx, W, H, flipReadable);
-        this.drawNameAndPriceOuter(
+        this.drawBeachPattern(ctx, W, H);
+        this.drawCenteredWordPerLine(ctx, W, H * 0.5, cell.name, W - 92, '#0c4a6e');
+        this.drawOuterPricePill(
           ctx,
           W,
-          flipReadable ? 22 : H - 352,
-          330,
-          cell.name,
-          cell.price ?? 200,
+          flipReadable ? 34 : H - 146,
+          formatMoney(cell.price ?? 200),
           '#0284c7',
           '#075985',
         );
@@ -488,48 +465,45 @@ export class TextureLibrary {
           chest: '#e0f2fe',
           tax: '#ffe4e6',
         };
+        const accentMap: Record<string, { bg: string; border: string; badge: string; tag: string }> = {
+          chance: { bg: '#d97706', border: '#92400e', badge: '?', tag: 'RÚT THẺ' },
+          chest: { bg: '#0284c7', border: '#075985', badge: 'QUÀ', tag: 'MAY MẮN' },
+          tax: { bg: '#dc2626', border: '#7f1d1d', badge: '%', tag: formatMoney(cell.taxAmount ?? 0) },
+        };
+        const cfg = accentMap[cell.type] ?? accentMap.chance;
+
         ctx.fillStyle = tintMap[cell.type] ?? '#ffffff';
         ctx.fillRect(20, 20, W - 40, H - 40);
 
-        const iconY = flipReadable ? 404 : 264;
-        if (cell.icon) {
-          const img = this.images.get(`/assets/emoji/${cell.icon}.png`);
-          if (img) ctx.drawImage(img, (W - 264) / 2, iconY, 264, 264);
-        }
+        // Huy hiệu đồ họa hình học gọn ở mép trong (không dùng ảnh emoji PNG)
+        const emblemY = flipReadable ? H - 140 : 32;
+        const emblemW = 240;
+        const emblemH = 108;
+        drawRoundedRect(ctx, W / 2 - emblemW / 2, emblemY, emblemW, emblemH, 32);
+        ctx.fillStyle = cfg.bg;
+        ctx.fill();
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = cfg.border;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = `900 ${cfg.badge.length > 1 ? 58 : 78}px ${FONT_HEAD}`;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(cfg.badge, W / 2, emblemY + emblemH / 2 + 2);
 
-        if (cell.taxAmount) {
-          this.drawNameAndPriceOuter(
-            ctx,
-            W,
-            flipReadable ? 24 : H - 340,
-            316,
-            cell.name,
-            cell.taxAmount,
-            '#dc2626',
-            '#7f1d1d',
-          );
-        } else {
-          this.drawNameAndPriceOuter(
-            ctx,
-            W,
-            flipReadable ? 24 : H - 280,
-            256,
-            cell.name,
-            undefined,
-            '#d97706',
-            '#92400e',
-          );
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.font = `900 66px ${FONT_BODY}`;
-          ctx.lineWidth = 13;
-          ctx.strokeStyle = '#ffffff';
-          const tag = cell.type === 'chance' ? 'RÚT THẺ!' : 'QUÀ TẶNG!';
-          const tagY = flipReadable ? 832 : 136;
-          ctx.strokeText(tag, W / 2, tagY);
-          ctx.fillStyle = cell.type === 'chance' ? '#b45309' : '#0369a1';
-          ctx.fillText(tag, W / 2, tagY);
-        }
+        // Tên ô ngay chính giữa ô, mỗi dòng 1 từ
+        this.drawCenteredWordPerLine(ctx, W, H * 0.5, cell.name, W - 92, cfg.border);
+
+        // Pill nhãn phụ / số tiền thuế ở mép ngoài
+        this.drawOuterPricePill(
+          ctx,
+          W,
+          flipReadable ? 34 : H - 146,
+          cfg.tag,
+          cfg.bg,
+          cfg.border,
+          cfg.tag.length > 6 ? 56 : 70,
+        );
       }
       ctx.restore();
     }
@@ -845,6 +819,5 @@ export class TextureLibrary {
     this.textures.length = 0;
     this.tileCache.clear();
     this.badgeCache.clear();
-    this.images.clear();
   }
 }

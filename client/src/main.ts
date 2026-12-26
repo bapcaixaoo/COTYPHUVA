@@ -304,7 +304,6 @@ const gameHud = new GameHudView(uiRoot, {
   net,
   sound,
   onSetGraphicsMode: handleSetGraphicsMode,
-  onOpenTrade: (targetId) => store.setModal('trade', targetId),
   onOpenFair: () => store.setModal('fair'),
   onOpenHelp: () => store.setModal('help'),
   onOpenGameOver: () => store.setModal('gameover'),
@@ -340,7 +339,7 @@ function renderHoverTip(): void {
     ? owner
       ? `<span style="color:${esc(owner.color)};font-weight:800;">${esc(owner.name)}</span> · ${
           prop && prop.blackoutTurns > 0
-            ? `<b style="color:#4f46e5;">⚡ Cúp điện (${prop.blackoutTurns}v)</b>`
+            ? `<b style="color:#4f46e5;">Cúp điện (${prop.blackoutTurns}v)</b>`
             : `Thuê: <b>${formatMoney(rentFor(game, cell.index))}</b>`
         }`
       : `Giá mua: <b style="color:#0f766e;">${formatMoney(cell.price ?? 0)}</b>`
@@ -463,16 +462,6 @@ document.addEventListener('click', (e) => {
   if (!(target instanceof Element)) return;
   if (target.closest('.btn:not(:disabled), .btn-icon, .token-card:not(:disabled), .react-btn, .emote-btn, .quick-chip, .react-text-btn')) {
     sound.playUiClick();
-    if (!store.state.ultraLight && target.closest('[data-buy-level], [data-upgrade-level], [data-game-act="roll"]')) {
-      const meEvt = e as MouseEvent;
-      pixelFx.spawn('impacts/hit-spark', {
-        anchor: { kind: 'screen', x: meEvt.clientX, y: meEvt.clientY },
-        scale: 0.72,
-        speed: 1.9,
-        maxDuration: 0.35,
-        decorative: true,
-      });
-    }
   }
   if (!store.state.openPopover) return;
   if (
@@ -499,7 +488,9 @@ function onKeyDown(e: KeyboardEvent): void {
   const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable;
 
   if (e.key === 'Escape') {
-    if (store.state.modal) {
+    if (gameHud.closeEmotePopover()) {
+      e.preventDefault();
+    } else if (store.state.modal) {
       store.setModal(null);
       e.preventDefault();
     } else if (store.state.openPopover) {
@@ -519,6 +510,21 @@ function onKeyDown(e: KeyboardEvent): void {
   const key = e.key.toLowerCase();
   if (key === 'l') { handleToggleUltra(); return; }
   if (key === 'm') { handleQuickMute(); return; }
+  if (key === 'n') {
+    sound.unlock();
+    const next = sound.nextBgmTrack();
+    store.setBgmTrackTitle(next.title);
+    store.toast(`Đổi nhạc: ${next.title}`, 'info', 1800);
+    return;
+  }
+  if (key === 'c' && store.state.snapshot && !store.state.modal) {
+    store.setDrawerTab('chat');
+    return;
+  }
+  if (key === 'e' && store.state.snapshot?.status === 'playing' && !store.isSpectator() && !store.state.modal) {
+    gameHud.toggleEmotePopover();
+    return;
+  }
   if (key === 'f' && store.state.snapshot) { store.setModal(store.state.modal === 'fair' ? null : 'fair'); return; }
 
   const snap = store.state.snapshot;
@@ -527,10 +533,6 @@ function onKeyDown(e: KeyboardEvent): void {
   if (!snap || !game || snap.status !== 'playing' || !myId || store.state.modal || store.state.isAnimating) return;
 
   const isMyTurn = currentPlayer(game).id === myId;
-  if (key === 't' && !game.trade && game.phase !== 'auction') {
-    store.setModal('trade', null);
-    return;
-  }
   if (!isMyTurn) return;
 
   if (e.code === 'Space' && game.phase === 'preRoll' && game.debts.length === 0) {

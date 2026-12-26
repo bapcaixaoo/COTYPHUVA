@@ -14,7 +14,7 @@ import {
 import type { NetClient } from '../net';
 import type { SoundManager } from '../sound';
 import { store } from '../state';
-import { animalAvatarSvg, esc, kIcon } from './dom';
+import { animalAvatarSvg, esc } from './dom';
 
 export interface WardrobeDeps {
   net: NetClient;
@@ -62,8 +62,8 @@ export class WardrobeController {
       <div class="overlay-backdrop" data-modal-backdrop>
         <div class="modal-dialog wardrobe-dialog">
           <div class="modal-head">
-            <h3 class="modal-title">🎒 Tủ Đồ 3D — Linh Vật & Màu Đại Diện</h3>
-            <button class="btn-icon-sm" data-modal-close title="Đóng">${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+            <h3 class="modal-title">Tủ Đồ 3D — Linh Vật & Màu Đại Diện</h3>
+            <button class="btn-icon-sm" data-modal-close title="Đóng">×</button>
           </div>
           <div class="wardrobe-body">
             <div class="wardrobe-stage-col">
@@ -71,7 +71,7 @@ export class WardrobeController {
                 <div class="wardrobe-sparkle" data-wardrobe-sparkle></div>
               </div>
               <div class="wardrobe-pet-meta">
-                <strong data-wardrobe-name>${esc(currentPet.emoji)} ${esc(currentPet.name)}</strong>
+                <strong data-wardrobe-name>${esc(currentPet.name)}</strong>
                 <span class="muted" data-wardrobe-desc>${esc(currentPet.desc)}</span>
               </div>
               <div class="wardrobe-color-block">
@@ -87,7 +87,7 @@ export class WardrobeController {
                       style="--sw-bg:${c.hex};--sw-edge:${c.edge};"
                       title="${takenBy ? `${c.name} — đã chọn bởi ${takenBy}` : c.name}"
                       ${takenBy || lockedReady ? 'disabled' : ''}
-                    >${takenBy ? '🔒' : selected ? '✓' : ''}</button>`;
+                    >${takenBy ? '×' : selected ? '•' : ''}</button>`;
                   }).join('')}
                 </div>
                 ${lockedReady ? '<span class="muted" style="font-size:11px;font-weight:800;color:#b45309;">Huỷ sẵn sàng để đổi thú hoặc màu</span>' : ''}
@@ -145,7 +145,7 @@ export class WardrobeController {
 
         const nameEl = container.querySelector('[data-wardrobe-name]');
         const descEl = container.querySelector('[data-wardrobe-desc]');
-        if (nameEl) nameEl.textContent = `${info.emoji} ${info.name}`;
+        if (nameEl) nameEl.textContent = info.name;
         if (descEl) descEl.textContent = info.desc;
 
         container.querySelectorAll<HTMLButtonElement>('[data-w-pet]').forEach((card) => {
@@ -187,7 +187,7 @@ export class WardrobeController {
           if (sw.disabled) return;
           const isSel = (sw.dataset.wColor ?? '').toLowerCase() === hex.toLowerCase();
           sw.classList.toggle('selected', isSel);
-          sw.textContent = isSel ? '✓' : '';
+          sw.textContent = isSel ? '•' : '';
         });
 
         if (store.state.snapshot?.status === 'lobby') {

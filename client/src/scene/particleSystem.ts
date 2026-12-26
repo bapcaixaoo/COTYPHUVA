@@ -28,7 +28,7 @@ interface ParticleSlot {
   spin: number;
 }
 
-const POOL_SIZE = 72;
+const POOL_SIZE = 104;
 
 export class ParticleSystem {
   readonly group = new THREE.Group();
@@ -357,6 +357,71 @@ export class ParticleSystem {
         endScale: 0.12,
         durationMs: 720 + Math.random() * 240,
         opacity: 0.95,
+        additive: true,
+      });
+    }
+  }
+
+  emitAirplaneContrail(x: number, y: number, z: number): void {
+    this.spawn({
+      kind: Math.random() > 0.35 ? 'smoke' : 'circle',
+      x: x + (Math.random() - 0.5) * 0.14,
+      y: y - 0.06,
+      z: z + (Math.random() - 0.5) * 0.14,
+      vx: (Math.random() - 0.5) * 0.2,
+      vy: 0.18,
+      vz: (Math.random() - 0.5) * 0.2,
+      gravity: -0.15,
+      color: '#ffffff',
+      startScale: 0.34,
+      endScale: 0.72,
+      durationMs: 520,
+      opacity: 0.68,
+    });
+  }
+
+  emitDemolishBurst(x: number, y: number, z: number): void {
+    for (let i = 0; i < 12; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 0.65 + Math.random() * 1.1;
+      const isSmoke = i % 2 === 0;
+      this.spawn({
+        kind: isSmoke ? 'smoke' : 'spark',
+        x: x + Math.cos(ang) * 0.16,
+        y: y + 0.25,
+        z: z + Math.sin(ang) * 0.16,
+        vx: Math.cos(ang) * spd,
+        vy: isSmoke ? 1.1 + Math.random() * 0.8 : 1.8 + Math.random() * 1.2,
+        vz: Math.sin(ang) * spd,
+        gravity: isSmoke ? -0.45 : -3.4,
+        color: isSmoke ? '#a8a29e' : '#fb923c',
+        startScale: isSmoke ? 0.38 : 0.28,
+        endScale: isSmoke ? 0.96 : 0.08,
+        durationMs: 620 + Math.random() * 200,
+        opacity: isSmoke ? 0.72 : 0.95,
+        additive: !isSmoke,
+      });
+    }
+  }
+
+  emitBlackoutBurst(x: number, y: number, z: number): void {
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + Math.random() * 0.25;
+      const spd = 0.8 + Math.random() * 1.2;
+      this.spawn({
+        kind: i % 2 === 0 ? 'spark' : 'flare',
+        x,
+        y: y + 0.45,
+        z,
+        vx: Math.cos(ang) * spd,
+        vy: 1.4 + Math.random() * 1.4,
+        vz: Math.sin(ang) * spd,
+        gravity: -2.4,
+        color: i % 2 === 0 ? '#818cf8' : '#38bdf8',
+        startScale: 0.36,
+        endScale: 0.08,
+        durationMs: 560 + Math.random() * 180,
+        opacity: 0.96,
         additive: true,
       });
     }

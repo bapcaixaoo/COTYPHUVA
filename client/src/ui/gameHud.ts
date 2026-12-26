@@ -46,13 +46,12 @@ import type { NetClient } from '../net';
 import type { SoundManager } from '../sound';
 import { store, type DrawerTab, type GraphicsMode } from '../state';
 import { bindAudioPopoverEvents, renderAudioPopoverHtml } from './audioPopover';
-import { animalAvatarSvg, chatSvg, copyText, esc, formatCountdown, kIcon } from './dom';
+import { animalAvatarSvg, copyText, esc, formatCountdown } from './dom';
 
 export interface GameHudDeps {
   net: NetClient;
   sound: SoundManager;
   onSetGraphicsMode: (mode: GraphicsMode) => void;
-  onOpenTrade: (targetId: string | null) => void;
   onOpenFair: () => void;
   onOpenHelp: () => void;
   onOpenGameOver: () => void;
@@ -60,7 +59,6 @@ export interface GameHudDeps {
 
 export class GameHudView {
   private lastChatDraft = '';
-  private customBidValue = '';
   private lastMoneyByPlayer = new Map<string, number>();
   private emoteOpen = false;
 
@@ -68,6 +66,21 @@ export class GameHudView {
     private readonly root: HTMLElement,
     private readonly deps: GameHudDeps,
   ) {}
+
+  toggleEmotePopover(): void {
+    const snap = store.state.snapshot;
+    if (!snap || snap.status !== 'playing' || store.isSpectator()) return;
+    this.emoteOpen = !this.emoteOpen;
+    this.render(snap);
+  }
+
+  closeEmotePopover(): boolean {
+    if (!this.emoteOpen) return false;
+    this.emoteOpen = false;
+    const snap = store.state.snapshot;
+    if (snap && snap.game) this.render(snap);
+    return true;
+  }
 
   render(snap: RoomSnapshot, overrideGame?: GameState | null): void {
     const game = overrideGame ?? snap.game;
@@ -80,9 +93,6 @@ export class GameHudView {
     const activeChat = this.root.querySelector<HTMLInputElement>('[data-chat-input="1"]');
     const wasChatFocused = document.activeElement === activeChat;
     if (activeChat) this.lastChatDraft = activeChat.value;
-
-    const activeBid = this.root.querySelector<HTMLInputElement>('[data-bid-input="1"]');
-    if (activeBid) this.customBidValue = activeBid.value;
 
     const cur = currentPlayer(game);
     const timerPaused = store.state.isAnimating || game.animLockUntil !== null;
@@ -140,7 +150,7 @@ export class GameHudView {
     const paused = store.state.isAnimating || game.animLockUntil !== null;
     const turnEl = this.root.querySelector('[data-timer="turn"]');
     if (turnEl) {
-      if (paused) turnEl.textContent = '⏸';
+      if (paused) turnEl.textContent = 'TẠM DỪNG';
       else turnEl.textContent = game.turnDeadline ? formatCountdown(game.turnDeadline, now) : '∞';
     }
 
@@ -164,16 +174,10 @@ export class GameHudView {
 
     const matchEl = this.root.querySelector('[data-timer="match"]');
     if (matchEl && game.endsAt) matchEl.textContent = formatCountdown(game.endsAt, now);
-
-    const aucEl = this.root.querySelector('[data-timer="auction"]');
-    if (aucEl && game.auction) aucEl.textContent = formatCountdown(game.auction.endsAt, now);
-
-    const tradeEl = this.root.querySelector('[data-timer="trade"]');
-    if (tradeEl && game.trade) tradeEl.textContent = formatCountdown(game.trade.expiresAt, now);
   }
 
   private renderTopCenterBar(game: GameState, cur: PlayerState, paused: boolean): string {
-    const turnClock = paused ? '⏸' : game.turnDeadline ? formatCountdown(game.turnDeadline) : '∞';
+    const turnClock = paused ? 'TẠM DỪNG' : game.turnDeadline ? formatCountdown(game.turnDeadline) : '∞';
     const matchClock = game.endsAt ? formatCountdown(game.endsAt) : '';
     return `
       <div class="hud-top-center">
@@ -197,7 +201,7 @@ export class GameHudView {
         ? `<div class="popover left-rail-pop" data-popover-box="settings">
             <div class="popover-head">
               <strong>Cài đặt & Đồ họa</strong>
-              <button class="btn-icon-sm" data-pop-close>${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+              <button class="btn-icon-sm" data-pop-close>×</button>
             </div>
             <div class="col" style="gap:6px;">
               <span class="muted" style="font-size:11.5px;font-weight:800;">Chế độ Đồ họa</span>
@@ -206,21 +210,21 @@ export class GameHudView {
                 <button type="button" class="${s.graphicsMode === 'high' ? 'active' : ''}" data-gfx-mode="high">Đẹp</button>
                 <button type="button" class="${s.graphicsMode === 'ultra' ? 'active' : ''}" data-gfx-mode="ultra">Siêu nhẹ</button>
               </div>
-              ${s.autoDegraded && s.graphicsMode === 'auto' ? '<span class="muted" style="font-size:11px;">⚡ Đã tự tối ưu cho mượt hơn</span>' : ''}
+              ${s.autoDegraded && s.graphicsMode === 'auto' ? '<span class="muted" style="font-size:11px;">Đã tự tối ưu cho mượt hơn</span>' : ''}
             </div>
             <div class="popover-divider"></div>
             <button type="button" class="btn btn-sm ${copied ? 'btn-copied' : 'btn-soft'}" data-act="copy-room">
-              ${copied ? '✓ Đã chép link!' : `${kIcon('share2', { dark: true, cls: 'k-ico-sm' })} Copy link (${esc(snap.roomId)})`}
+              ${copied ? 'Đã chép link!' : `Copy link (${esc(snap.roomId)})`}
             </button>
             <div class="row" style="gap:6px;">
-              <button type="button" class="btn btn-sm btn-soft grow" data-act="fair">${kIcon('shield', { dark: true, cls: 'k-ico-sm' })} Fair [F]</button>
-              <button type="button" class="btn btn-sm btn-soft grow" data-act="help">${kIcon('question', { dark: true, cls: 'k-ico-sm' })} Luật chơi</button>
+              <button type="button" class="btn btn-sm btn-soft grow" data-act="fair">Fair [F]</button>
+              <button type="button" class="btn btn-sm btn-soft grow" data-act="help">Luật chơi</button>
             </div>
             ${
               snap.status === 'finished'
-                ? `<button type="button" class="btn btn-sm btn-primary" data-act="open-gameover">${kIcon('trophy', { dark: true, cls: 'k-ico-sm' })} Bảng Vinh Danh</button>`
+                ? `<button type="button" class="btn btn-sm btn-primary" data-act="open-gameover">Bảng Vinh Danh</button>`
                 : me && !me.bankrupt
-                  ? `<button type="button" class="btn btn-sm btn-danger" data-act="resign">${kIcon('flag_square', { dark: true, cls: 'k-ico-sm' })} Xin thua</button>`
+                  ? `<button type="button" class="btn btn-sm btn-danger" data-act="resign">Xin thua</button>`
                   : ''
             }
           </div>`
@@ -229,16 +233,16 @@ export class GameHudView {
     return `
       <div class="hud-rail-left">
         <button class="btn-icon rail-btn ${s.sfxEnabled ? '' : 'muted-off'}" data-act="toggle-sfx" title="Bật/tắt nhanh SFX [M]">
-          ${kIcon(s.sfxEnabled ? 'audioOn' : 'audioOff', { dark: true })}
+          ${s.sfxEnabled ? 'SFX' : 'SFX tắt'}
         </button>
-        <button class="btn-icon rail-btn ${s.openPopover === 'audio' ? 'active' : ''}" data-act="pop-audio" title="Nhạc nền BGM Shuffle & Âm lượng">
-          ${kIcon(s.bgmEnabled ? 'musicOn' : 'musicOff', { dark: true })}
+        <button class="btn-icon rail-btn ${s.openPopover === 'audio' ? 'active' : ''} ${s.bgmEnabled ? '' : 'muted-off'}" data-act="pop-audio" title="Nhạc nền & Đổi bài nhanh [N]">
+          Nhạc
         </button>
         <button class="btn-icon rail-btn ${s.openPopover === 'settings' ? 'active' : ''}" data-act="pop-settings" title="Cài đặt / Đồ họa / Luật">
-          ${kIcon('gear', { dark: true })}
+          Cài đặt
         </button>
         <button class="btn-icon rail-btn" data-act="leave" title="Rời phòng">
-          ${kIcon('exit', { dark: true })}
+          Rời
         </button>
       </div>
       ${s.openPopover === 'audio' ? `<div class="left-rail-audio-wrap">${renderAudioPopoverHtml()}</div>` : ''}
@@ -253,23 +257,23 @@ export class GameHudView {
       <div class="hud-rail-right">
         ${
           !isSpec
-            ? `<button class="btn-icon rail-btn ${this.emoteOpen ? 'active' : ''}" data-act="toggle-emote" title="Thả biểu cảm nhanh">
-                <img class="emote-ico-sm" src="${esc(resolveEmoteUrl('emote_laugh'))}" alt="" />
+            ? `<button class="btn-icon rail-btn ${this.emoteOpen ? 'active' : ''}" data-act="toggle-emote" title="Bật/tắt biểu cảm nhanh [E]">
+                Biểu cảm
               </button>`
             : ''
         }
         <button class="btn-icon rail-btn ${s.drawerTab === 'props' ? 'active' : ''}" data-drawer="props" title="Sổ hồng tài sản">
-          ${kIcon('structure_house', { dark: true })}
+          Sổ đất
         </button>
-        <button class="btn-icon rail-btn ${chatActive ? 'active' : ''}" data-drawer="chat" title="Chat & Nhật ký">
-          ${chatSvg()}
+        <button class="btn-icon rail-btn ${chatActive ? 'active' : ''}" data-drawer="chat" title="Bật/tắt Chat & Nhật ký [C]">
+          Chat
           ${s.unreadChat > 0 ? `<span class="notif-dot">${s.unreadChat}</span>` : ''}
         </button>
       </div>
     `;
   }
 
-  private renderPlayersCorners(game: GameState, me: PlayerState | null, timerPaused: boolean): string {
+  private renderPlayersCorners(game: GameState, _me: PlayerState | null, timerPaused: boolean): string {
     const bubbles = store.state.speechBubbles;
     const cornerClasses = ['corner-tl', 'corner-tr', 'corner-bl', 'corner-br'];
     return game.players
@@ -278,14 +282,6 @@ export class GameHudView {
         const prog = winProgress(game, p.id);
         const bubble = bubbles.find((bb) => bb.playerId === p.id);
         const cornerCls = cornerClasses[idx] ?? 'corner-tl';
-        const canTradeWith =
-          me &&
-          !me.bankrupt &&
-          p.id !== me.id &&
-          !p.bankrupt &&
-          !game.trade &&
-          game.phase !== 'auction' &&
-          game.phase !== 'gameOver';
 
         return `
           <div class="player-island player-corner ${cornerCls} ${isTurn ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''}" data-player-card="${esc(p.id)}" style="--pcolor:${esc(p.color)};">
@@ -296,20 +292,19 @@ export class GameHudView {
                   <span class="status-dot" style="background:${esc(p.color)};width:10px;height:10px;"></span>
                   <strong class="ellipsis" style="font-size:13.5px;font-weight:900;">${esc(p.name)}</strong>
                 </span>
-                ${canTradeWith ? `<button class="btn btn-xs btn-soft" style="padding:2px 6px;" data-trade-to="${esc(p.id)}" title="Đổi đất">🤝</button>` : ''}
               </div>
               <div class="pi-money ${p.money < 150 ? 'low' : ''}" data-money-for="${esc(p.id)}">${formatMoney(p.money)}</div>
               <div class="pi-progress" title="Tiến độ 3 điều kiện thắng">
-                <span>🎨 ${prog.monopolies}/${WIN_MONOPOLIES}</span>
-                <span>🏨 ${prog.hotels}/${WIN_HOTELS}</span>
-                <span>🏖️ ${prog.beaches}/${WIN_BEACHES}</span>
+                <span>Bộ ${prog.monopolies}/${WIN_MONOPOLIES}</span>
+                <span>KS ${prog.hotels}/${WIN_HOTELS}</span>
+                <span>Biển ${prog.beaches}/${WIN_BEACHES}</span>
               </div>
               ${
                 p.inJail || p.jailCards.length || p.rentFreeCards > 0 || !p.connected || p.bankrupt
                   ? `<div class="row wrap" style="gap:3px;margin-top:3px;">
                       ${p.inJail ? `<span class="badge badge-err">Tù ${p.jailTurns}/3</span>` : ''}
-                      ${p.jailCards.length ? `<span class="badge badge-gold">🗝 ${p.jailCards.length}</span>` : ''}
-                      ${p.rentFreeCards > 0 ? `<span class="badge badge-ok">🛡 ${p.rentFreeCards}</span>` : ''}
+                      ${p.jailCards.length ? `<span class="badge badge-gold">Ra tù ×${p.jailCards.length}</span>` : ''}
+                      ${p.rentFreeCards > 0 ? `<span class="badge badge-ok">Miễn phí ×${p.rentFreeCards}</span>` : ''}
                       ${!p.connected ? `<span class="badge badge-err">Offline</span>` : ''}
                       ${p.bankrupt ? `<span class="badge badge-err">Phá sản</span>` : ''}
                     </div>`
@@ -382,7 +377,7 @@ export class GameHudView {
         ['2 nhà', cell.rent[2] * mult, prop?.houses === 2],
         ['3 nhà', cell.rent[3] * mult, prop?.houses === 3],
         ['4 nhà', cell.rent[4] * mult, prop?.houses === 4],
-        ['🏨 Khách sạn', cell.rent[5] * mult, prop?.houses === 5],
+        ['Khách sạn', cell.rent[5] * mult, prop?.houses === 5],
       ];
       rentTable = `
         <table class="rent-table">
@@ -438,10 +433,10 @@ export class GameHudView {
                 </button>`
           }
           <button class="btn btn-xs btn-danger" data-prop-act="sellProperty" data-cell="${cellIdx}" ${canSellOutright ? '' : 'disabled title="Chỉ bán đứt trong lượt mình hoặc khi đang nợ"'}>
-            🏷 Bán đứt (+${formatMoney(refundOut)})
+            Bán đứt (+${formatMoney(refundOut)})
           </button>
           <button class="btn btn-xs btn-sky" data-prop-act="giftProperty" data-cell="${cellIdx}" ${canGiftNow ? '' : 'disabled title="Chỉ tặng nhà trong lượt mình"'}>
-            🎁 Tặng nhà
+            Tặng nhà
           </button>
         </div>
       `;
@@ -454,7 +449,7 @@ export class GameHudView {
         : '';
     const festStamp = prop?.festival && !prop.mortgaged ? `<div class="ink-stamp festival">LỄ HỘI ×2</div>` : '';
     const blackoutStamp =
-      prop && prop.blackoutTurns > 0 ? `<div class="ink-stamp blackout">⚡ CÚP ĐIỆN ${prop.blackoutTurns}V</div>` : '';
+      prop && prop.blackoutTurns > 0 ? `<div class="ink-stamp blackout">CÚP ĐIỆN ${prop.blackoutTurns}V</div>` : '';
 
     return `
       <div class="deed-card">
@@ -528,13 +523,6 @@ export class GameHudView {
     } else {
       bodyHtml = `
         ${
-          me && !me.bankrupt
-            ? `<button class="btn btn-sm btn-primary" data-act="open-trade" ${game.trade || game.phase === 'auction' || game.phase === 'gameOver' ? 'disabled' : ''}>
-                🤝 Đề nghị trao đổi [T]
-              </button>`
-            : ''
-        }
-        ${
           myProps.length === 0
             ? '<div class="muted" style="font-size:12px;text-align:center;margin-top:16px;">Bạn chưa sở hữu ô đất nào.</div>'
             : myProps
@@ -556,9 +544,9 @@ export class GameHudView {
                   return `
                     <div class="prop-row ${store.state.selectedCell === idx ? 'selected' : ''} ${p.mortgaged ? 'mortgaged' : ''} ${p.blackoutTurns > 0 ? 'blackout' : ''}" style="--gcolor:${gcol};" data-select-cell="${idx}">
                       <div class="row-between">
-                        <strong style="font-size:12.5px;">${esc(c.name)} ${p.festival ? '🎉' : ''} ${p.blackoutTurns > 0 ? `<span class="badge badge-blackout">⚡${p.blackoutTurns}</span>` : ''}</strong>
+                        <strong style="font-size:12.5px;">${esc(c.name)} ${p.festival ? '<span class="badge badge-gold">x2</span>' : ''} ${p.blackoutTurns > 0 ? `<span class="badge badge-blackout">Cúp ${p.blackoutTurns}v</span>` : ''}</strong>
                         <span class="num" style="font-size:11.5px;font-weight:800;">
-                          ${p.mortgaged ? '<span class="text-danger">Thế chấp</span>' : p.houses === 5 ? '🏨 KS' : p.houses > 0 ? `${p.houses} nhà` : formatMoney(c.price ?? 0)}
+                          ${p.mortgaged ? '<span class="text-danger">Thế chấp</span>' : p.houses === 5 ? 'KS' : p.houses > 0 ? `${p.houses} nhà` : formatMoney(c.price ?? 0)}
                         </span>
                       </div>
                       <div class="row wrap" style="gap:4px;">
@@ -574,7 +562,7 @@ export class GameHudView {
                             : `<button class="btn btn-xs btn-warn" data-prop-act="mortgage" data-cell="${idx}" ${mErr ? `disabled title="${esc(mErr)}"` : ''}>TC +${formatMoney(mortgageValue(idx))}</button>`
                         }
                         <button class="btn btn-xs btn-danger" data-prop-act="sellProperty" data-cell="${idx}" ${canSellOut ? '' : 'disabled'}>Bán +${formatMoney(refundOut)}</button>
-                        <button class="btn btn-xs btn-sky" data-prop-act="giftProperty" data-cell="${idx}" ${canGiftNow ? '' : 'disabled'}>🎁</button>
+                        <button class="btn btn-xs btn-sky" data-prop-act="giftProperty" data-cell="${idx}" ${canGiftNow ? '' : 'disabled'}>Tặng</button>
                       </div>
                     </div>
                   `;
@@ -594,7 +582,7 @@ export class GameHudView {
               Chat${unread > 0 ? `<span class="notif-dot" style="top:-6px;right:-6px;">${unread}</span>` : ''}
             </button>
           </div>
-          <button class="btn-icon-sm" data-drawer-close title="Đóng">${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+          <button class="btn-icon-sm" data-drawer-close title="Đóng">×</button>
         </div>
         <div class="drawer-body" data-scroll="${tab === 'chat' ? 'chat' : tab === 'log' ? 'log' : 'props'}">${bodyHtml}</div>
         ${footHtml}
@@ -633,12 +621,12 @@ export class GameHudView {
       <div class="flip-card-stage">
         <div class="flip-card-inner ${b.flipped ? 'flipped' : ''}">
           <div class="flip-card-face flip-card-front ${isChest ? 'chest' : ''}">
-            <img class="ico-lg" src="/assets/emoji/${isChest ? 'wrapped_gift' : 'red_question_mark'}.png" alt="" />
+            <div class="flip-badge ${isChest ? 'chest' : ''}">${isChest ? 'QUÀ' : '?'}</div>
             <span>${isChest ? 'THẺ KHÍ VẬN' : 'THẺ CƠ HỘI'}</span>
           </div>
           <div class="flip-card-face flip-card-back ${isChest ? 'chest' : ''}">
             <div class="row" style="gap:12px;align-items:center;width:100%;">
-              <img class="ico-lg" src="/assets/emoji/${isChest ? 'wrapped_gift' : 'red_question_mark'}.png" alt="" />
+              <div class="flip-badge sm ${isChest ? 'chest' : ''}">${isChest ? 'QUÀ' : '?'}</div>
               <div class="col grow" style="gap:3px;min-width:0;">
                 <strong style="font-family:var(--font-head);font-size:13.5px;color:${isChest ? '#0284c7' : '#b45309'};">
                   ${isChest ? 'KHÍ VẬN' : 'CƠ HỘI'} · ${esc(b.playerName)}
@@ -693,7 +681,6 @@ export class GameHudView {
       return `
         <div class="action-dock">
           ${this.renderDicePill(game.dice)}
-          ${kIcon('crown_a', { dark: true })}
           <strong style="font-family:var(--font-head);font-size:16px;">${winner ? `${esc(winner.name)} vô địch!` : 'Hết ván'}</strong>
           <button class="btn btn-sm btn-primary" data-act="open-gameover">Bảng vinh danh</button>
         </div>
@@ -723,59 +710,6 @@ export class GameHudView {
       `;
     }
 
-    if (game.phase === 'auction' && game.auction) {
-      const au = game.auction;
-      const cell = BOARD[au.cell];
-      const passed = au.passed.includes(me.id);
-      const isLeader = au.highBidder === me.id;
-      const leader = getPlayer(game, au.highBidder);
-      const minNext = au.highBid + 1;
-      return `
-        <div class="action-dock">
-          <span>Đấu giá <strong>${esc(cell.name)}</strong>: <strong class="num text-gold">${formatMoney(au.highBid)}</strong> ${leader ? `(${esc(leader.name)})` : ''}</span>
-          <span class="badge badge-warn mono" data-timer="auction">${formatCountdown(au.endsAt)}</span>
-          ${
-            !passed && !me.bankrupt && !isLeader
-              ? `<button class="btn btn-xs btn-primary" data-bid="${au.highBid + 10}" ${me.money < au.highBid + 10 ? 'disabled' : ''}>+10K</button>
-                 <button class="btn btn-xs btn-primary" data-bid="${au.highBid + 50}" ${me.money < au.highBid + 50 ? 'disabled' : ''}>+50K</button>
-                 <input type="number" data-bid-input="1" min="${minNext}" max="${me.money}" value="${esc(this.customBidValue || String(minNext + 10))}" style="width:70px;padding:4px 6px;" />
-                 <button class="btn btn-xs btn-emerald" data-act="bid-custom">Trả giá</button>
-                 <button class="btn btn-xs btn-danger" data-game-act="passAuction">Bỏ</button>`
-              : `<span class="muted">${isLeader ? 'Đang dẫn đầu!' : 'Đã bỏ qua'}</span>`
-          }
-        </div>
-      `;
-    }
-
-    if (game.trade && (game.trade.to === me.id || game.trade.from === me.id)) {
-      const tr = game.trade;
-      const fromPl = getPlayer(game, tr.from);
-      const toPl = getPlayer(game, tr.to);
-      const isIncoming = tr.to === me.id;
-      const bundleTxt = (b: { money: number; props: number[]; jailCards: number }) => {
-        const parts: string[] = [];
-        if (b.money) parts.push(formatMoney(b.money));
-        b.props.forEach((i) => parts.push(BOARD[i].name));
-        if (b.jailCards) parts.push(`${b.jailCards} thẻ tù`);
-        return parts.length ? parts.join(', ') : 'trống';
-      };
-      return `
-        <div class="action-dock">
-          <span style="font-size:12px;">
-            🤝 <strong>${esc(fromPl?.name)}</strong> → <strong>${esc(toPl?.name)}</strong>:
-            <span class="text-emerald">[${esc(bundleTxt(tr.offer))}]</span> ⇄ <span class="text-gold">[${esc(bundleTxt(tr.request))}]</span>
-          </span>
-          <span class="badge badge-warn mono" data-timer="trade">${formatCountdown(tr.expiresAt)}</span>
-          ${
-            isIncoming
-              ? `<button class="btn btn-sm btn-emerald" data-game-act="acceptTrade">Đồng ý</button>
-                 <button class="btn btn-sm btn-danger" data-game-act="rejectTrade">Từ chối</button>`
-              : `<button class="btn btn-sm btn-warn" data-game-act="cancelTrade">Rút lại</button>`
-          }
-        </div>
-      `;
-    }
-
     if (cur.id !== me.id) {
       return `
         <div class="action-dock waiting">
@@ -798,7 +732,6 @@ export class GameHudView {
               : ''
           }
           <button class="btn btn-lg btn-primary" data-game-act="roll">
-            ${kIcon('dice_3D_detailed', { dark: true })}
             Tung Xúc Xắc <span class="kbd">Space</span>
           </button>
         </div>
@@ -818,7 +751,7 @@ export class GameHudView {
               <div class="row" style="gap:9px;">
                 <span class="buy-swatch" style="background:${swatch};"></span>
                 <div class="col" style="gap:0;">
-                  <strong style="font-family:var(--font-head);font-size:17px;">🏖️ ${esc(cell.name)}</strong>
+                  <strong style="font-family:var(--font-head);font-size:17px;">${esc(cell.name)}</strong>
                   <span class="muted" style="font-size:11px;">Thuê 1→4 bãi: ${BEACH_RENT.map(formatMoney).join(' / ')}</span>
                 </div>
               </div>
@@ -842,7 +775,7 @@ export class GameHudView {
                 <span class="muted" style="font-size:11px;">Đất trống ${formatMoney(cell.price ?? 0)} · Mỗi nhà ${formatMoney(cell.houseCost ?? 0)}</span>
               </div>
             </div>
-            <button class="btn btn-xs btn-soft" data-game-act="decline">${game.options.auction ? 'Đấu giá' : 'Bỏ qua'} <span class="kbd">D</span></button>
+            <button class="btn btn-xs btn-soft" data-game-act="decline">Bỏ qua <span class="kbd">D</span></button>
           </div>
           <div class="tier-grid">
             ${tiers
@@ -887,7 +820,7 @@ export class GameHudView {
                 const cost = (lv - prop.houses) * (cell.houseCost ?? 0);
                 const rent = cell.rent![lv];
                 return `<button type="button" class="tier-btn ${lv === 5 ? 'hotel-btn' : ''}" data-upgrade-level="${lv}" ${err ? `disabled title="${esc(err)}"` : ''}>
-                  <span class="tier-title">${lv === 5 ? '🏨 Khách Sạn' : `${lv} nhà`}</span>
+                  <span class="tier-title">${lv === 5 ? 'Khách Sạn' : `${lv} nhà`}</span>
                   <span class="tier-price num">+${formatMoney(cost)}</span>
                   <span class="tier-rent num">Thuê ${formatMoney(rent)}</span>
                 </button>`;
@@ -902,7 +835,7 @@ export class GameHudView {
       const choices = eligibleFestivalCells(game, me.id);
       return `
         <div class="action-dock target-banner">
-          <strong style="font-family:var(--font-head);font-size:15px;">🎉 Chọn 1 ô đất trên bàn cờ 3D để mở Lễ Hội (×2 thuê)</strong>
+          <strong style="font-family:var(--font-head);font-size:15px;">Chọn 1 ô đất trên bàn cờ 3D để mở Lễ Hội (×2 thuê)</strong>
           <div class="row wrap" style="gap:4px;">
             ${choices
               .slice(0, 4)
@@ -916,7 +849,7 @@ export class GameHudView {
     if (game.phase === 'awaitAirport') {
       return `
         <div class="action-dock target-banner airport">
-          <strong style="font-family:var(--font-head);font-size:15px;">✈️ Sân Bay: Click thẳng vào bất kỳ ô nào trên bàn cờ 3D để bay tới!</strong>
+          <strong style="font-family:var(--font-head);font-size:15px;">Sân Bay: Click thẳng vào bất kỳ ô nào trên bàn cờ 3D để bay tới!</strong>
         </div>
       `;
     }
@@ -925,7 +858,7 @@ export class GameHudView {
       const choices = eligibleDemolishCells(game, me.id);
       return `
         <div class="action-dock target-banner demolish">
-          <strong style="font-family:var(--font-head);font-size:14.5px;">💥 Phá nhà: Chọn 1 nhà đối thủ để hạ 1 cấp!</strong>
+          <strong style="font-family:var(--font-head);font-size:14.5px;">Phá nhà: Chọn 1 nhà đối thủ để hạ 1 cấp!</strong>
           <div class="row wrap" style="gap:4px;">
             ${choices
               .slice(0, 4)
@@ -940,7 +873,7 @@ export class GameHudView {
       const choices = eligibleBlackoutCells(game, me.id);
       return `
         <div class="action-dock target-banner blackout">
-          <strong style="font-family:var(--font-head);font-size:14.5px;">⚡ Cúp điện 3 vòng: Chọn 1 ô đất đối thủ!</strong>
+          <strong style="font-family:var(--font-head);font-size:14.5px;">Cúp điện 3 vòng: Chọn 1 ô đất đối thủ!</strong>
           <div class="row wrap" style="gap:4px;">
             ${choices
               .slice(0, 4)
@@ -955,7 +888,7 @@ export class GameHudView {
       const choices = ownedBy(game, me.id);
       return `
         <div class="action-dock target-banner forcedGift">
-          <strong style="font-family:var(--font-head);font-size:14.5px;">😱 Buộc tặng nhà: Chọn 1 mảnh đất chuyển cho đối thủ!</strong>
+          <strong style="font-family:var(--font-head);font-size:14.5px;">Buộc tặng nhà: Chọn 1 mảnh đất chuyển cho đối thủ!</strong>
           <div class="row wrap" style="gap:4px;">
             ${choices
               .slice(0, 4)
@@ -970,7 +903,7 @@ export class GameHudView {
       const choices = ownedBy(game, me.id);
       return `
         <div class="action-dock target-banner forcedSell">
-          <strong style="font-family:var(--font-head);font-size:14.5px;">🔨 Giải tỏa: Chọn 1 mảnh đất buộc bán về Ngân hàng (60%)!</strong>
+          <strong style="font-family:var(--font-head);font-size:14.5px;">Giải tỏa: Chọn 1 mảnh đất buộc bán về Ngân hàng (60%)!</strong>
           <div class="row wrap" style="gap:4px;">
             ${choices
               .slice(0, 4)
@@ -1048,7 +981,6 @@ export class GameHudView {
     q('[data-act="close-inspector"]')?.addEventListener('click', () => store.setSelectedCell(null));
     q('[data-act="dismiss-card"]')?.addEventListener('click', () => store.dismissCardBanner());
     q('[data-drawer-close]')?.addEventListener('click', () => store.closeDrawer());
-    q('[data-act="open-trade"]')?.addEventListener('click', () => this.deps.onOpenTrade(null));
 
     q('[data-act="leave"]')?.addEventListener('click', () => {
       if (snap.status === 'playing' && me && !me.bankrupt) {
@@ -1077,9 +1009,6 @@ export class GameHudView {
     this.root.querySelector('[data-drawer-jump="props"]')?.addEventListener('click', () => {
       store.state.drawerTab = 'props';
       store.emit('hud');
-    });
-    this.root.querySelectorAll<HTMLButtonElement>('[data-trade-to]').forEach((btn) => {
-      btn.addEventListener('click', () => this.deps.onOpenTrade(btn.dataset.tradeTo ?? null));
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-select-cell]').forEach((el) => {
       el.addEventListener('click', (e) => {
@@ -1158,16 +1087,6 @@ export class GameHudView {
         }
         this.sendGameAction({ type, cell });
       });
-    });
-    this.root.querySelectorAll<HTMLButtonElement>('[data-bid]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.sendGameAction({ type: 'bid', amount: Number(btn.dataset.bid) });
-      });
-    });
-    q('[data-act="bid-custom"]')?.addEventListener('click', () => {
-      const inp = q<HTMLInputElement>('[data-bid-input="1"]');
-      const amt = Math.floor(Number(inp?.value || 0));
-      if (amt > 0) this.sendGameAction({ type: 'bid', amount: amt });
     });
 
     const sendChat = () => {

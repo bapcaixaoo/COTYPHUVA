@@ -10,7 +10,7 @@ import type { NetClient } from '../net';
 import type { SoundManager } from '../sound';
 import { extractRoomIdInput, store, type GraphicsMode } from '../state';
 import { bindAudioPopoverEvents, renderAudioPopoverHtml } from './audioPopover';
-import { TOKEN_META, animalAvatarSvg, boltSvg, chatSvg, copyText, esc, kIcon } from './dom';
+import { TOKEN_META, animalAvatarSvg, copyText, esc } from './dom';
 
 export interface HomeLobbyDeps {
   net: NetClient;
@@ -22,9 +22,8 @@ export interface HomeLobbyDeps {
 
 function summarizeOptions(opts: GameOptions): string {
   const parts: string[] = [`${opts.startMoney.toLocaleString('vi-VN')}K`];
-  parts.push(opts.turnSeconds > 0 ? `${opts.turnSeconds}s` : '∞');
+  parts.push(opts.turnSeconds > 0 ? `${opts.turnSeconds}s` : 'Không giới hạn');
   if (opts.timeLimitMin > 0) parts.push(`${opts.timeLimitMin}p`);
-  if (opts.auction) parts.push('Đấu giá');
   return parts.join(' · ');
 }
 
@@ -62,14 +61,14 @@ export class HomeLobbyView {
     const anyAudioOn = s.bgmEnabled || s.sfxEnabled;
     return `
       <div class="top-utils">
-        <button class="btn-icon ${s.openPopover === 'audio' ? 'active' : ''}" data-act="pop-audio" title="Âm thanh (Nhạc nền & SFX)">
-          ${kIcon(anyAudioOn ? 'audioOn' : 'audioOff', { dark: true })}
+        <button class="btn-icon ${s.openPopover === 'audio' ? 'active' : ''} ${anyAudioOn ? '' : 'muted-off'}" data-act="pop-audio" title="Âm thanh (Nhạc nền & SFX)">
+          Âm thanh
         </button>
-        <button class="btn-icon ${s.ultraLight ? 'ultra-on' : ''}" data-act="ultra" title="Chế độ Siêu nhẹ (máy yếu)">
-          ${boltSvg(s.ultraLight)}
+        <button class="btn-icon ${s.ultraLight ? 'ultra-on' : ''}" data-act="ultra" title="Chế độ Siêu nhẹ (máy yếu) [L]">
+          ${s.ultraLight ? 'Siêu nhẹ: BẬT' : 'Siêu nhẹ'}
         </button>
         <button class="btn-icon" data-act="help" title="Phím tắt & cách chơi">
-          ${kIcon('question', { dark: true })}
+          Luật
         </button>
       </div>
       ${s.openPopover === 'audio' ? renderAudioPopoverHtml() : ''}
@@ -89,7 +88,7 @@ export class HomeLobbyView {
           <div class="row-between">
             <div class="brand-mark">
               <div class="brand-badge">
-                ${kIcon('dice_3D_detailed', { cls: 'k-ico-lg' })}
+                <span class="brand-monogram">VN</span>
               </div>
               <div>
                 <h1 class="brand-title">Cờ Tỷ Phú 3D</h1>
@@ -128,7 +127,7 @@ export class HomeLobbyView {
                   data-pick-color="${c.hex}"
                   style="--sw-bg:${c.hex};--sw-edge:${c.edge};"
                   title="${esc(c.name)}"
-                >${selected ? '✓' : ''}</button>`;
+                >${selected ? '•' : ''}</button>`;
               }).join('')}
             </div>
           </div>
@@ -139,11 +138,10 @@ export class HomeLobbyView {
               <strong style="font-family:var(--font-head);font-size:15px;display:block;line-height:1.1;">${esc(curPet.name)}</strong>
               <span class="muted ellipsis" style="font-size:11.5px;font-weight:700;display:block;">${esc(curPet.desc)}</span>
             </div>
-            <button type="button" class="btn btn-sm btn-soft" data-act="open-wardrobe">🎒 Tủ Đồ 3D</button>
+            <button type="button" class="btn btn-sm btn-soft" data-act="open-wardrobe">Tủ Đồ 3D</button>
           </div>
 
           <button class="btn btn-primary btn-lg" style="width:100%;" data-act="create-online" ${this.busy ? 'disabled' : ''}>
-            ${kIcon('pawns', { dark: true })}
             Tạo Phòng Mới
           </button>
 
@@ -208,7 +206,7 @@ export class HomeLobbyView {
         this.root.querySelectorAll<HTMLButtonElement>('[data-pick-color]').forEach((sw) => {
           const isSel = (sw.dataset.pickColor ?? '').toLowerCase() === hex.toLowerCase();
           sw.classList.toggle('selected', isSel);
-          sw.textContent = isSel ? '✓' : '';
+          sw.textContent = isSel ? '•' : '';
         });
         const av = this.root.querySelector<HTMLElement>('.ppb-avatar');
         if (av) av.style.borderColor = hex;
@@ -316,7 +314,7 @@ export class HomeLobbyView {
           <div class="slot-name ellipsis">${esc(seat.name)}</div>
           <div class="slot-car"><span class="status-dot" style="background:${esc(seat.color)};width:9px;height:9px;margin-right:4px;"></span>${TOKEN_NAMES[seat.token]}</div>
           <div class="row wrap" style="justify-content:center;gap:5px;">
-            ${seat.isHost ? `<span class="badge badge-gold">${kIcon('crown_a', { dark: true, cls: 'k-ico-sm' })} Chủ bàn</span>` : ''}
+            ${seat.isHost ? `<span class="badge badge-gold">Chủ bàn</span>` : ''}
             ${seat.ready ? `<span class="badge badge-ok">Sẵn sàng!</span>` : `<span class="badge">Đang chuẩn bị</span>`}
             ${!seat.connected ? `<span class="badge badge-err">Offline</span>` : ''}
           </div>
@@ -329,7 +327,6 @@ export class HomeLobbyView {
         <div style="font-size:26px;font-weight:800;color:#a89173;">?</div>
         <div style="font-weight:800;color:var(--ink-soft);font-size:14.5px;">${esc(label)}</div>
         <button class="btn btn-sm btn-soft" data-act="copy-link">
-          ${kIcon('share2', { dark: true, cls: 'k-ico-sm' })}
           Mời bạn vào bàn
         </button>
       </div>
@@ -353,7 +350,7 @@ export class HomeLobbyView {
         ? `<div class="lobby-pop" data-popover-box="settings">
             <div class="popover-head">
               <strong>Cài đặt bàn chơi</strong>
-              <button class="btn-icon-sm" data-pop-close>${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+              <button class="btn-icon-sm" data-pop-close>×</button>
             </div>
             ${!isHost ? '<div class="muted" style="font-size:12px;">Chỉ chủ bàn mới chỉnh được.</div>' : ''}
             <div class="options-grid-2">
@@ -379,7 +376,7 @@ export class HomeLobbyView {
                     .join('')}
                 </select>
               </label>
-              <label class="field">
+              <label class="field" style="grid-column:span 2;">
                 <span>Ván nhanh</span>
                 <select data-lopt="timeLimitMin" ${isHost ? '' : 'disabled'}>
                   ${[
@@ -392,10 +389,6 @@ export class HomeLobbyView {
                     .join('')}
                 </select>
               </label>
-              <label class="row" style="font-size:13px;font-weight:800;padding-top:20px;cursor:pointer;gap:6px;">
-                <input type="checkbox" data-lopt="auction" ${snap.options.auction ? 'checked' : ''} ${isHost ? '' : 'disabled'} style="width:17px;height:17px;accent-color:var(--mint);" />
-                <span>Đấu giá</span>
-              </label>
             </div>
           </div>`
         : '';
@@ -404,11 +397,8 @@ export class HomeLobbyView {
       s.openPopover === 'fairLobby'
         ? `<div class="lobby-pop" data-popover-box="fairLobby">
             <div class="popover-head">
-              <div class="row" style="gap:6px;">
-                ${kIcon('dice_shield', { dark: true })}
-                <strong>Minh bạch (Fair)</strong>
-              </div>
-              <button class="btn-icon-sm" data-pop-close>${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+              <strong>Minh bạch (Fair)</strong>
+              <button class="btn-icon-sm" data-pop-close>×</button>
             </div>
             <div class="muted" style="font-size:12px;">
               Mọi lượt xí ngầu đều được khoá bằng HMAC-SHA256 trước khi tung. Hết ván có thể kiểm chứng 100%.
@@ -429,7 +419,7 @@ export class HomeLobbyView {
         ? `<aside class="right-drawer">
             <div class="drawer-head">
               <strong style="font-family:var(--font-head);font-size:16px;">Trò chuyện</strong>
-              <button class="btn-icon-sm" data-drawer-close>${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+              <button class="btn-icon-sm" data-drawer-close>×</button>
             </div>
             <div class="drawer-body" data-lobby-chat-scroll>
               ${
@@ -483,7 +473,7 @@ export class HomeLobbyView {
               <div class="room-code-pill">
                 <span class="mono">${esc(snap.roomId)}</span>
                 <button class="btn btn-xs ${s.copiedLinkAt > 0 ? 'btn-copied' : 'btn-primary'}" data-act="copy-link">
-                  ${s.copiedLinkAt > 0 ? '✓ Đã chép link!' : `${kIcon('share2', { dark: true, cls: 'k-ico-sm' })} Copy link`}
+                  ${s.copiedLinkAt > 0 ? 'Đã chép link!' : 'Copy link'}
                 </button>
               </div>
               <span class="chip-pill">${esc(summarizeOptions(snap.options))}</span>
@@ -492,22 +482,22 @@ export class HomeLobbyView {
             <div class="row" style="gap:6px;">
               <div class="lobby-pop-anchor">
                 <button class="btn-icon ${s.openPopover === 'settings' ? 'active' : ''}" data-act="pop-settings" title="Cài đặt bàn chơi">
-                  ${kIcon('gear', { dark: true })}
+                  Cài đặt
                 </button>
                 ${settingsPopover}
               </div>
               <div class="lobby-pop-anchor">
                 <button class="btn-icon ${s.openPopover === 'fairLobby' ? 'active' : ''}" data-act="pop-fair" title="Minh bạch (Provably Fair)">
-                  ${kIcon('shield', { dark: true })}
+                  Fair
                 </button>
                 ${fairPopover}
               </div>
-              <button class="btn-icon ${s.drawerTab === 'chat' ? 'active' : ''}" data-act="toggle-chat" title="Trò chuyện">
-                ${chatSvg()}
+              <button class="btn-icon ${s.drawerTab === 'chat' ? 'active' : ''}" data-act="toggle-chat" title="Trò chuyện [C]">
+                Chat
                 ${s.unreadChat > 0 ? `<span class="notif-dot">${s.unreadChat}</span>` : ''}
               </button>
               <button class="btn-icon" data-act="leave" title="Rời phòng">
-                ${kIcon('exit', { dark: true })}
+                Rời
               </button>
             </div>
           </div>
@@ -530,7 +520,7 @@ export class HomeLobbyView {
               ? `<div class="lobby-customize">
                   <div class="row" style="gap:8px;width:100%;">
                     <input class="grow" type="text" maxlength="20" data-in="myName" value="${esc(focusedData?.kind === 'myName' ? focusedData.val : me.name)}" placeholder="Tên của bạn" />
-                    <button type="button" class="btn btn-sm btn-soft" data-act="open-wardrobe">🎒 Tủ Đồ 3D</button>
+                    <button type="button" class="btn btn-sm btn-soft" data-act="open-wardrobe">Tủ Đồ 3D</button>
                   </div>
                   <div class="color-swatches">
                     ${PLAYER_COLOR_CATALOG.map((c) => {
@@ -543,7 +533,7 @@ export class HomeLobbyView {
                         style="--sw-bg:${c.hex};--sw-edge:${c.edge};"
                         title="${takenBy ? `${c.name} — đã chọn bởi ${takenBy}` : c.name}"
                         ${takenBy ? 'disabled' : ''}
-                      >${takenBy ? '🔒' : selected ? '✓' : ''}</button>`;
+                      >${takenBy ? '×' : selected ? '•' : ''}</button>`;
                     }).join('')}
                   </div>
                 </div>`
@@ -694,10 +684,7 @@ export class HomeLobbyView {
     this.root.querySelectorAll<HTMLElement>('[data-lopt]').forEach((el) => {
       el.addEventListener('change', () => {
         const key = el.dataset.lopt as keyof GameOptions;
-        const patch: Partial<GameOptions> =
-          key === 'auction'
-            ? { auction: (el as HTMLInputElement).checked }
-            : { [key]: Number((el as HTMLSelectElement).value) };
+        const patch: Partial<GameOptions> = { [key]: Number((el as HTMLSelectElement).value) };
         void this.deps.net.updateOptions(patch).then((r) => {
           if (!r.ok) store.toast(r.error, 'err');
         });

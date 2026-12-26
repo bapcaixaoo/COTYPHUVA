@@ -10,7 +10,7 @@ import {
 
 export type DrawerTab = null | 'chat' | 'log' | 'props';
 export type PopoverKind = null | 'audio' | 'settings' | 'fairLobby';
-export type ModalKind = null | 'trade' | 'fair' | 'gameover' | 'help' | 'wardrobe';
+export type ModalKind = null | 'fair' | 'gameover' | 'help' | 'wardrobe';
 export type GraphicsMode = 'auto' | 'high' | 'ultra';
 
 export interface ToastItem {
@@ -81,7 +81,6 @@ export interface AppState {
   openPopover: PopoverKind;
   unreadChat: number;
   modal: ModalKind;
-  tradeTargetId: string | null;
   graphicsMode: GraphicsMode;
   autoDegraded: boolean;
   ultraLight: boolean;
@@ -229,7 +228,6 @@ const state: AppState = {
   openPopover: null,
   unreadChat: 0,
   modal: null,
-  tradeTargetId: null,
   graphicsMode: initialGraphicsMode,
   autoDegraded: false,
   ultraLight: initialGraphicsMode === 'ultra',
@@ -420,10 +418,9 @@ export const store = {
     this.emit('popover');
   },
 
-  setModal(modal: ModalKind, tradeTargetId: string | null = null): void {
+  setModal(modal: ModalKind): void {
     state.modal = modal;
     if (modal) state.openPopover = null;
-    if (modal === 'trade') state.tradeTargetId = tradeTargetId;
     this.emit('modal');
   },
 
