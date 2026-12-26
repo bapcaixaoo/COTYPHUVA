@@ -1,6 +1,25 @@
 import { BgmManager, type BgmStatus, type BgmTrack } from './bgm';
 
+export type RawSfxKey =
+  | 'raw_dice_1'
+  | 'raw_dice_2'
+  | 'raw_move'
+  | 'raw_buy_1'
+  | 'raw_buy_2'
+  | 'raw_build_1'
+  | 'raw_build_2'
+  | 'raw_payfee_1'
+  | 'raw_payfee_2'
+  | 'raw_error_1'
+  | 'raw_error_2'
+  | 'raw_fes_1'
+  | 'raw_plane_1'
+  | 'raw_prison_1'
+  | 'raw_win_1'
+  | 'raw_loss_1';
+
 export type SoundKey =
+  | RawSfxKey
   | 'ui_click'
   | 'ui_hover'
   | 'ui_switch'
@@ -44,7 +63,49 @@ type AnyAudioKey = SoundKey | VoiceKey;
 
 const AUDIO_BASE = '/assets/kenney/audio/';
 
+const RAW_SFX_FILES: Record<RawSfxKey, string> = {
+  raw_dice_1: '/assets/audio/sfx_raw/dice_1.wav',
+  raw_dice_2: '/assets/audio/sfx_raw/dice_2.wav',
+  raw_move: '/assets/audio/sfx_raw/move.wav',
+  raw_buy_1: '/assets/audio/sfx_raw/buy_1.wav',
+  raw_buy_2: '/assets/audio/sfx_raw/buy_2.wav',
+  raw_build_1: '/assets/audio/sfx_raw/build_1.wav',
+  raw_build_2: '/assets/audio/sfx_raw/build_2.wav',
+  raw_payfee_1: '/assets/audio/sfx_raw/payfee_1.wav',
+  raw_payfee_2: '/assets/audio/sfx_raw/payfee_2.wav',
+  raw_error_1: '/assets/audio/sfx_raw/error_1.wav',
+  raw_error_2: '/assets/audio/sfx_raw/error_2.wav',
+  raw_fes_1: '/assets/audio/sfx_raw/fes_1.wav',
+  raw_plane_1: '/assets/audio/sfx_raw/plane_1.wav',
+  raw_prison_1: '/assets/audio/sfx_raw/prison_1.wav',
+  raw_win_1: '/assets/audio/sfx_raw/win_1.wav',
+  raw_loss_1: '/assets/audio/sfx_raw/loss_1.wav',
+};
+
+function resolveAudioUrl(key: AnyAudioKey): string {
+  if (key in RAW_SFX_FILES) {
+    return RAW_SFX_FILES[key as RawSfxKey];
+  }
+  return `${AUDIO_BASE}${key}.ogg`;
+}
+
 const SOUND_WEIGHT: Record<SoundKey, number> = {
+  raw_dice_1: 0.72,
+  raw_dice_2: 0.72,
+  raw_move: 0.56,
+  raw_buy_1: 0.76,
+  raw_buy_2: 0.76,
+  raw_build_1: 0.78,
+  raw_build_2: 0.82,
+  raw_payfee_1: 0.72,
+  raw_payfee_2: 0.72,
+  raw_error_1: 0.64,
+  raw_error_2: 0.64,
+  raw_fes_1: 0.8,
+  raw_plane_1: 0.76,
+  raw_prison_1: 0.82,
+  raw_win_1: 0.84,
+  raw_loss_1: 0.82,
   ui_click: 0.42,
   ui_hover: 0.18,
   ui_switch: 0.42,
@@ -84,15 +145,20 @@ const SOUND_WEIGHT: Record<SoundKey, number> = {
 };
 
 const THROTTLE_MS: Partial<Record<SoundKey, number>> = {
+  raw_move: 55,
+  raw_error_1: 90,
+  raw_error_2: 90,
+  raw_payfee_1: 75,
+  raw_payfee_2: 75,
   ui_hover: 120,
-  ui_click: 45,
+  ui_click: 50,
   ui_switch: 50,
   step_0: 55,
   step_1: 55,
   coin_gain: 80,
 };
 
-const LOW_PRIORITY = new Set<SoundKey>(['ui_hover', 'step_0', 'step_1']);
+const LOW_PRIORITY = new Set<SoundKey>(['ui_hover', 'step_0', 'step_1', 'raw_move']);
 const MAX_VOICES = 8;
 const VOICE_COOLDOWN_MS = 2000;
 
@@ -107,10 +173,12 @@ export interface AudioPrefs {
 export class SoundManager {
   private readonly bgm: BgmManager;
   private ctx: AudioContext | null = null;
+  private sfxLimiter: DynamicsCompressorNode | null = null;
   private readonly buffers = new Map<AnyAudioKey, AudioBuffer>();
   private readonly loading = new Map<AnyAudioKey, Promise<AudioBuffer | null>>();
   private readonly failedDecode = new Set<AnyAudioKey>();
   private readonly lastPlayedAt = new Map<AnyAudioKey, number>();
+  private readonly variantFlip = new Map<string, number>();
 
   private activeVoices = 0;
   private lastVoiceAt = 0;
@@ -153,6 +221,18 @@ export class SoundManager {
       if (!AC) return null;
       try {
         this.ctx = new AC();
+        try {
+          const lim = this.ctx.createDynamicsCompressor();
+          lim.threshold.value = -10;
+          lim.knee.value = 12;
+          lim.ratio.value = 6;
+          lim.attack.value = 0.003;
+          lim.release.value = 0.15;
+          lim.connect(this.ctx.destination);
+          this.sfxLimiter = lim;
+        } catch {
+          this.sfxLimiter = null;
+        }
       } catch {
         return null;
       }
@@ -172,18 +252,19 @@ export class SoundManager {
       this.preloaded = true;
       // Nạp trước nhóm âm thanh hay dùng nhất, phần còn lại nạp lười khi cần
       const eager: AnyAudioKey[] = [
+        'raw_dice_1',
+        'raw_dice_2',
+        'raw_move',
+        'raw_buy_1',
+        'raw_build_1',
+        'raw_payfee_1',
+        'raw_error_1',
         'ui_click',
         'ui_select',
         'ui_confirm',
-        'dice_shake',
         'dice_land',
-        'step_0',
-        'step_1',
         'coin_gain',
-        'money_loss',
         'card_flip',
-        'build_house',
-        'deal_lock',
         'vo_ready',
         'vo_go',
       ];
@@ -226,6 +307,12 @@ export class SoundManager {
     return { sfxEnabled: restoreSfx, bgmEnabled: restoreBgm };
   }
 
+  private pickPair<T>(tag: string, a: T, b: T): T {
+    const n = (this.variantFlip.get(tag) ?? 0) + 1;
+    this.variantFlip.set(tag, n);
+    return n % 2 === 1 ? a : b;
+  }
+
   private async loadBuffer(key: AnyAudioKey): Promise<AudioBuffer | null> {
     if (this.disposed || this.failedDecode.has(key)) return null;
     const hit = this.buffers.get(key);
@@ -236,9 +323,10 @@ export class SoundManager {
     const ctx = this.ensureContext();
     if (!ctx) return null;
 
+    const url = resolveAudioUrl(key);
     const p = (async () => {
       try {
-        const res = await fetch(`${AUDIO_BASE}${key}.ogg`);
+        const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const arr = await res.arrayBuffer();
         const decoded = await ctx.decodeAudioData(arr);
@@ -266,7 +354,7 @@ export class SoundManager {
       const gain = ctx.createGain();
       gain.gain.value = Math.max(0, Math.min(1, volume));
       src.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(this.sfxLimiter ?? ctx.destination);
       this.activeVoices++;
       src.onended = () => {
         this.activeVoices = Math.max(0, this.activeVoices - 1);
@@ -304,13 +392,33 @@ export class SoundManager {
       g.gain.linearRampToValueAtTime(v * volMul, now + delay + 0.012);
       g.gain.exponentialRampToValueAtTime(0.0001, now + delay + dur);
       osc.connect(g);
-      g.connect(ctx.destination);
+      g.connect(this.sfxLimiter ?? ctx.destination);
       osc.start(now + delay);
       osc.stop(now + delay + dur + 0.02);
     };
 
     try {
-      if (key === 'ui_hover') tone(680, 740, 0.04, 'sine', 0, 0.35);
+      if (key === 'raw_dice_1' || key === 'raw_dice_2' || key === 'dice_shake') tone(290, 210, 0.055, 'triangle', 0, 0.6);
+      else if (key === 'raw_move' || key === 'step_0' || key === 'step_1') tone(320, 440, 0.065, 'sine', 0, 0.5);
+      else if (key === 'raw_buy_1' || key === 'raw_buy_2') {
+        tone(660, 660, 0.07, 'sine', 0, 0.55);
+        tone(990, 990, 0.12, 'sine', 0.06, 0.6);
+      } else if (key === 'raw_build_1' || key === 'raw_build_2') tone(210, 120, 0.12, 'square', 0, 0.4);
+      else if (key === 'raw_payfee_1' || key === 'raw_payfee_2') tone(280, 175, 0.16, 'triangle', 0, 0.65);
+      else if (key === 'raw_error_1' || key === 'raw_error_2') tone(220, 145, 0.14, 'sawtooth', 0, 0.42);
+      else if (key === 'raw_fes_1') {
+        tone(523, 784, 0.12, 'triangle', 0, 0.6);
+        tone(784, 1046, 0.18, 'triangle', 0.1, 0.6);
+      } else if (key === 'raw_plane_1') tone(320, 820, 0.22, 'sine', 0, 0.55);
+      else if (key === 'raw_prison_1') tone(150, 72, 0.26, 'sawtooth', 0, 0.5);
+      else if (key === 'raw_win_1') {
+        tone(523, 523, 0.12, 'triangle', 0, 0.6);
+        tone(659, 659, 0.12, 'triangle', 0.09, 0.6);
+        tone(784, 1046, 0.22, 'triangle', 0.18, 0.68);
+      } else if (key === 'raw_loss_1') {
+        tone(340, 260, 0.16, 'triangle', 0, 0.55);
+        tone(240, 150, 0.24, 'triangle', 0.14, 0.58);
+      } else if (key === 'ui_hover') tone(680, 740, 0.04, 'sine', 0, 0.35);
       else if (key === 'ui_click' || key === 'ui_switch') tone(520, 420, 0.06, 'triangle', 0, 0.6);
       else if (key === 'ui_open' || key === 'ui_select') tone(420, 620, 0.1, 'sine', 0, 0.6);
       else if (key === 'ui_close') tone(520, 340, 0.09, 'sine', 0, 0.55);
@@ -318,9 +426,7 @@ export class SoundManager {
         tone(523, 523, 0.09, 'sine', 0, 0.55);
         tone(659, 659, 0.14, 'sine', 0.07, 0.55);
       } else if (key === 'ui_error' || key === 'money_loss') tone(260, 175, 0.16, 'triangle', 0, 0.65);
-      else if (key === 'dice_shake') tone(290, 210, 0.055, 'triangle', 0, 0.6);
       else if (key === 'dice_land') tone(220, 110, 0.1, 'triangle', 0, 0.75);
-      else if (key === 'step_0' || key === 'step_1') tone(320, 440, 0.065, 'sine', 0, 0.5);
       else if (key === 'coin_gain') {
         tone(880, 880, 0.07, 'sine', 0, 0.6);
         tone(1175, 1175, 0.12, 'sine', 0.06, 0.65);
@@ -431,42 +537,50 @@ export class SoundManager {
   }
 
   playDiceShake(): void {
-    this.play('dice_shake', 0.95, 0.96);
-    window.setTimeout(() => this.play('dice_shake', 0.85, 1.08), 115);
+    const key = this.pickPair<SoundKey>('dice', 'raw_dice_1', 'raw_dice_2');
+    this.play(key, 0.94, 0.98 + Math.random() * 0.05);
   }
 
   playDiceLand(isDouble: boolean): void {
-    this.play('dice_land', 1.0, isDouble ? 1.05 : 0.98);
+    this.play('dice_land', 0.76, isDouble ? 1.05 : 0.98);
     if (isDouble) {
       window.setTimeout(() => this.play('doubles_zap', 0.85, 1.06), 85);
     }
   }
 
   playStep(stepIndex = 0): void {
-    const key: SoundKey = stepIndex % 2 === 0 ? 'step_0' : 'step_1';
     const rate = 0.94 + Math.min(stepIndex, 11) * 0.025;
-    this.play(key, 0.85, rate);
+    this.play('raw_move', 0.84, rate);
+  }
+
+  playPassGo(): void {
+    this.play('start_gift', 0.72);
+    window.setTimeout(() => this.play('coin_big', 0.9, 1.05), 90);
   }
 
   playMoney(delta: number): void {
     if (delta >= 200) this.play('coin_big', 0.95);
     else if (delta > 0) this.play('coin_gain', 0.92);
-    else if (delta < 0) this.play('money_loss', 0.9);
+    else if (delta < 0) {
+      const key = this.pickPair<SoundKey>('payfee', 'raw_payfee_1', 'raw_payfee_2');
+      this.play(key, delta <= -300 ? 0.98 : 0.88);
+    }
   }
 
   playBuy(): void {
-    this.play('deal_lock', 0.95);
-    window.setTimeout(() => this.play('coin_gain', 0.72, 1.05), 80);
+    const key = this.pickPair<SoundKey>('buy', 'raw_buy_1', 'raw_buy_2');
+    this.play(key, 0.95);
+    window.setTimeout(() => this.play('coin_gain', 0.52, 1.06), 90);
   }
 
   playBuild(houses: number): void {
     if (houses === 5) {
-      this.play('build_hotel', 0.95);
-      window.setTimeout(() => this.play('coin_big', 0.82, 1.04), 120);
+      this.play('raw_build_2', 0.96);
+      window.setTimeout(() => this.play('build_hotel', 0.76, 1.04), 95);
       this.playVoice('vo_level_up');
     } else {
-      this.play('build_house', 0.95);
-      window.setTimeout(() => this.play('build_hammer', 0.78, 1.0 + houses * 0.04), 95);
+      const key = this.pickPair<SoundKey>('build', 'raw_build_1', 'raw_build_2');
+      this.play(key, 0.94, 0.97 + houses * 0.03);
     }
   }
 
@@ -475,8 +589,17 @@ export class SoundManager {
   }
 
   playJail(): void {
-    this.play('jail_slam', 0.95);
-    window.setTimeout(() => this.play('jail_latch', 0.85), 130);
+    this.play('raw_prison_1', 0.96);
+    window.setTimeout(() => this.play('jail_latch', 0.55), 180);
+  }
+
+  playBankrupt(): void {
+    this.play('raw_loss_1', 0.96);
+  }
+
+  playError(): void {
+    const key = this.pickPair<SoundKey>('error', 'raw_error_1', 'raw_error_2');
+    this.play(key, 0.88);
   }
 
   playFreed(): void {
@@ -495,13 +618,13 @@ export class SoundManager {
   }
 
   playFestival(): void {
-    this.play('festival_firework', 0.95);
-    window.setTimeout(() => this.play('doubles_zap', 0.72, 1.12), 120);
+    this.play('raw_fes_1', 0.96);
+    window.setTimeout(() => this.play('doubles_zap', 0.52, 1.12), 140);
   }
 
   playAirport(): void {
-    this.play('airport_takeoff', 0.95);
-    window.setTimeout(() => this.play('teleport_whoosh', 0.7, 1.08), 140);
+    this.play('raw_plane_1', 0.95);
+    window.setTimeout(() => this.play('teleport_whoosh', 0.48, 1.08), 160);
   }
 
   playRentFree(): void {
@@ -522,15 +645,13 @@ export class SoundManager {
   }
 
   playGameOver(didIWin: boolean): void {
-    this.bgm.duckVolume(0.25, 3400);
-    this.play('festival_firework', 0.92);
-    this.play('coin_big', 1.0);
+    this.bgm.duckVolume(0.25, 3600);
     if (didIWin) {
-      window.setTimeout(() => this.play('build_hotel', 0.88, 1.08), 180);
-      window.setTimeout(() => this.playVoice('vo_you_win', true), 220);
-      window.setTimeout(() => this.playVoice('vo_congrats', true), 1350);
+      this.play('raw_win_1', 1.0);
+      window.setTimeout(() => this.playVoice('vo_you_win', true), 260);
+      window.setTimeout(() => this.playVoice('vo_congrats', true), 1450);
     } else {
-      window.setTimeout(() => this.play('money_loss', 0.65, 0.92), 180);
+      this.play('raw_loss_1', 0.98);
       window.setTimeout(() => this.playVoice('vo_you_lose', true), 260);
     }
   }
@@ -571,6 +692,7 @@ export class SoundManager {
   dispose(): void {
     this.disposed = true;
     this.bgm.dispose();
+    this.sfxLimiter = null;
     if (this.ctx) {
       void this.ctx.close().catch(() => {
         // ignore

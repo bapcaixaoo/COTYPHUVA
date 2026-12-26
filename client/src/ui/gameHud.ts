@@ -942,7 +942,10 @@ export class GameHudView {
 
   private sendGameAction(action: Action): void {
     void this.deps.net.sendAction(action).then((r) => {
-      if (!r.ok) store.toast(r.error, 'err');
+      if (!r.ok) {
+        this.deps.sound.playError();
+        store.toast(r.error, 'err');
+      }
     });
   }
 

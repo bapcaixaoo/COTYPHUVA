@@ -167,7 +167,7 @@ export class PacingController {
     if (!pl) return;
     store.toast(`+${formatMoney(amount)} Lương qua vạch Bắt Đầu!`, 'ok', 2200);
     await sleep(ms(320, 140));
-    this.sound.playMoney(amount);
+    this.sound.playPassGo();
     this.boardScene.emitPassGoBurst(START_INDEX);
     const pos = this.boardScene.getCellScreenPosition(START_INDEX);
     this.fx.spawnFloatingMoney(amount, playerId, pos);
@@ -285,7 +285,7 @@ export class PacingController {
                 if (ev.mode === 'fly') {
                   if (ev.passedGo && ev.to !== START_INDEX && cellIdx === START_INDEX && !consumedPassGo) {
                     consumedPassGo = true;
-                    this.sound.playMoney(200);
+                    this.sound.playPassGo();
                     this.boardScene.emitPassGoBurst(START_INDEX);
                     const pos = this.boardScene.getCellScreenPosition(START_INDEX);
                     this.fx.spawnFloatingMoney(200, ev.playerId, pos);
@@ -651,7 +651,7 @@ export class PacingController {
           break;
         case 'bankrupt': {
           const pl = getPlayer(working, ev.playerId);
-          this.sound.playJail();
+          this.sound.playBankrupt();
           this.fx.triggerScreenShake('heavy');
           store.pushAutoReaction(ev.playerId, 'emote_alert', 'Phá sản!', 2600);
           store.toast(`${pl?.name ?? 'Người chơi'} đã phá sản!`, 'err', 3200);

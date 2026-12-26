@@ -74,20 +74,28 @@ const boardScene = new BoardScene(
         const allowed = eligibleFestivalCells(game, myId);
         if (allowed.includes(cellIndex)) {
           void net.sendAction({ type: 'chooseFestival', cell: cellIndex }).then((r) => {
-            if (!r.ok) store.toast(r.error, 'err');
+            if (!r.ok) {
+              sound.playError();
+              store.toast(r.error, 'err');
+            }
           });
           return;
         }
+        sound.playError();
         store.toast('Hãy chọn một mảnh đất của chính bạn chưa có Lễ Hội!', 'warn');
         return;
       }
       if (game.phase === 'awaitAirport') {
         if (cellIndex !== AIRPORT_INDEX) {
           void net.sendAction({ type: 'chooseAirport', cell: cellIndex }).then((r) => {
-            if (!r.ok) store.toast(r.error, 'err');
+            if (!r.ok) {
+              sound.playError();
+              store.toast(r.error, 'err');
+            }
           });
           return;
         }
+        sound.playError();
         store.toast('Hãy chọn một ô khác ô Sân Bay!', 'warn');
         return;
       }
@@ -95,10 +103,14 @@ const boardScene = new BoardScene(
         const allowed = eligibleDemolishCells(game, myId);
         if (allowed.includes(cellIndex)) {
           void net.sendAction({ type: 'chooseDemolish', cell: cellIndex }).then((r) => {
-            if (!r.ok) store.toast(r.error, 'err');
+            if (!r.ok) {
+              sound.playError();
+              store.toast(r.error, 'err');
+            }
           });
           return;
         }
+        sound.playError();
         store.toast('Hãy chọn 1 căn nhà (Lv1+) của đối thủ để phá hạ 1 cấp!', 'warn');
         return;
       }
@@ -106,10 +118,14 @@ const boardScene = new BoardScene(
         const allowed = eligibleBlackoutCells(game, myId);
         if (allowed.includes(cellIndex)) {
           void net.sendAction({ type: 'chooseBlackout', cell: cellIndex }).then((r) => {
-            if (!r.ok) store.toast(r.error, 'err');
+            if (!r.ok) {
+              sound.playError();
+              store.toast(r.error, 'err');
+            }
           });
           return;
         }
+        sound.playError();
         store.toast('Hãy chọn 1 ô đất hợp lệ của đối thủ để cúp điện!', 'warn');
         return;
       }
@@ -117,10 +133,14 @@ const boardScene = new BoardScene(
         const allowed = ownedBy(game, myId);
         if (allowed.includes(cellIndex)) {
           void net.sendAction({ type: 'chooseForcedGift', cell: cellIndex }).then((r) => {
-            if (!r.ok) store.toast(r.error, 'err');
+            if (!r.ok) {
+              sound.playError();
+              store.toast(r.error, 'err');
+            }
           });
           return;
         }
+        sound.playError();
         store.toast('Hãy chọn 1 mảnh đất của bạn để buộc tặng!', 'warn');
         return;
       }
@@ -128,10 +148,14 @@ const boardScene = new BoardScene(
         const allowed = ownedBy(game, myId);
         if (allowed.includes(cellIndex)) {
           void net.sendAction({ type: 'chooseForcedSell', cell: cellIndex }).then((r) => {
-            if (!r.ok) store.toast(r.error, 'err');
+            if (!r.ok) {
+              sound.playError();
+              store.toast(r.error, 'err');
+            }
           });
           return;
         }
+        sound.playError();
         store.toast('Hãy chọn 1 mảnh đất của bạn để buộc bán giải tỏa!', 'warn');
         return;
       }
@@ -189,11 +213,25 @@ let lastUiScreen: 'home' | 'lobby' | 'game' = 'home';
 let workingGameOverlay: GameState | null = null;
 let lastLobbySeatCount = 0;
 let lastLobbyReadyCount = 0;
+let wasInDebt = false;
 
 function commitSnapshot(snapshot: RoomSnapshot): void {
   const prevStatus = store.state.snapshot?.status;
   workingGameOverlay = null;
   store.state.snapshot = snapshot;
+
+  // Cảnh báo âm thanh khi người chơi hiện tại vừa rơi vào trạng thái nợ / ít tiền
+  const myIdNow = store.myPlayerId();
+  const nowInDebt = Boolean(
+    myIdNow &&
+    snapshot.status === 'playing' &&
+    snapshot.game?.phase === 'awaitDebt' &&
+    snapshot.game.debts[0]?.debtor === myIdNow,
+  );
+  if (nowInDebt && !wasInDebt) {
+    sound.playError();
+  }
+  wasInDebt = nowInDebt;
 
   // Thông báo âm thanh êm khi có người vào phòng chờ hoặc bấm sẵn sàng
   if (snapshot.status === 'lobby') {
@@ -568,15 +606,24 @@ function onKeyDown(e: KeyboardEvent): void {
   if (e.code === 'Space' && game.phase === 'preRoll' && game.debts.length === 0) {
     e.preventDefault();
     void net.sendAction({ type: 'roll' }).then((r) => {
-      if (!r.ok) store.toast(r.error, 'err');
+      if (!r.ok) {
+        sound.playError();
+        store.toast(r.error, 'err');
+      }
     });
   } else if (key === 'b' && game.phase === 'awaitBuy') {
     void net.sendAction({ type: 'buy', level: 0 }).then((r) => {
-      if (!r.ok) store.toast(r.error, 'err');
+      if (!r.ok) {
+        sound.playError();
+        store.toast(r.error, 'err');
+      }
     });
   } else if (key === 'd' && (game.phase === 'awaitBuy' || game.phase === 'awaitUpgrade')) {
     void net.sendAction({ type: 'decline' }).then((r) => {
-      if (!r.ok) store.toast(r.error, 'err');
+      if (!r.ok) {
+        sound.playError();
+        store.toast(r.error, 'err');
+      }
     });
   }
 }
