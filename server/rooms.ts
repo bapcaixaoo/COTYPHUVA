@@ -43,16 +43,16 @@ import { FairRng, newClientSeed, newServerSeed } from './fairRng';
 const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ROOM_ID_RE = /^[A-Z0-9_-]{3,16}$/;
 const MAX_ROOMS = 200;
-const CHAT_MAX_HISTORY = 40;
+const CHAT_MAX_HISTORY = 60;
 const CHAT_MAX_LEN = 120;
 const CHAT_COOLDOWN_MS = 600;
 const LOBBY_DISCONNECT_GRACE_MS = 30_000;
 const TICK_INTERVAL_MS = 1_000;
 const SWEEP_INTERVAL_MS = 60_000;
-const EMPTY_IDLE_TTL_MS = 2 * 60_000;
-const FINISHED_EMPTY_TTL_MS = 60_000;
-const LOBBY_STALE_TTL_MS = 30 * 60_000;
-const FINISHED_STALE_TTL_MS = 15 * 60_000;
+const EMPTY_IDLE_TTL_MS = 90_000;
+const FINISHED_EMPTY_TTL_MS = 15_000;
+const FINISHED_STALE_TTL_MS = 5 * 60_000;
+const IDLE_ROOM_TTL_MS = 25 * 60_000;
 
 interface SeatInternal extends LobbySeat {
   socketId: string | null;
@@ -72,8 +72,11 @@ interface RoomInternal {
   reveal: FairReveal | null;
   chat: ChatMessage[];
   tickTimer: NodeJS.Timeout | null;
+  finishedEmptyTimer: NodeJS.Timeout | null;
   animLockSeq: number;
   lastActivityAt: number;
+  emptySince: number | null;
+  finishedAt: number | null;
 }
 
 interface SocketBinding {
@@ -87,6 +90,7 @@ export interface RoomManagerCallbacks {
   onEvents: (roomId: string, seq: number, events: GameEvent[]) => void;
   onChat: (roomId: string, message: ChatMessage) => void;
   onReveal: (roomId: string, reveal: FairReveal) => void;
+  onRoomClosed?: (roomId: string, reason: string) => void;
 }
 
 export type OpResult<T = undefined> = { ok: true; data: T } | { ok: false; error: string };
@@ -198,8 +202,11 @@ export class RoomManager {
       reveal: null,
       chat: [],
       tickTimer: null,
+      finishedEmptyTimer: null,
       animLockSeq: 0,
       lastActivityAt: Date.now(),
+      emptySince: null,
+      finishedAt: null,
     };
     this.rooms.set(roomId, room);
     return room;
@@ -368,6 +375,7 @@ export class RoomManager {
           if (gp) gp.connected = true;
         }
         room.spectators.delete(socketId);
+        this.markRoomOccupied(room);
         this.sockets.set(socketId, { roomId: room.roomId, playerId: seat.id, spectator: false });
         const snapshot = this.snapshotOf(room);
         this.cb.onState(room.roomId, snapshot);
@@ -384,6 +392,7 @@ export class RoomManager {
 
     // 3) Vào ghế trống ở lobby
     if (room.status === 'lobby' && room.seats.length < MAX_PLAYERS) {
+      this.markRoomOccupied(room);
       const seat = this.addHumanSeat(room, socketId, {
         name: payload.name,
         token: isTokenKey(payload.token) ? payload.token : undefined,
@@ -395,6 +404,7 @@ export class RoomManager {
     }
 
     // 4) Phòng đã bắt đầu / kết thúc / đầy -> khán giả
+    this.markRoomOccupied(room);
     room.spectators.add(socketId);
     this.sockets.set(socketId, { roomId: room.roomId, playerId: null, spectator: true });
     const snapshot = this.snapshotOf(room);
@@ -445,6 +455,7 @@ export class RoomManager {
       const gp = room.game.players.find((p) => p.id === seat.id);
       if (gp) gp.connected = false;
     }
+    this.updateEmptyTracking(room);
     this.emitState(room);
     return { ok: true, data: undefined };
   }
@@ -461,6 +472,7 @@ export class RoomManager {
 
     if (binding.spectator || !binding.playerId) {
       room.spectators.delete(socketId);
+      this.updateEmptyTracking(room);
       return;
     }
 
@@ -473,6 +485,7 @@ export class RoomManager {
       const gp = room.game.players.find((p) => p.id === seat.id);
       if (gp) gp.connected = false;
     }
+    this.updateEmptyTracking(room);
     this.emitState(room);
 
     if (seat.disconnectTimer) clearTimeout(seat.disconnectTimer);
@@ -559,10 +572,12 @@ export class RoomManager {
     room.game = null;
     room.rng = null;
     room.reveal = null;
+    room.finishedAt = null;
     room.seats = room.seats.filter((s) => s.connected);
     for (const s of room.seats) s.ready = false;
     this.ensureHost(room);
     room.lastActivityAt = Date.now();
+    this.updateEmptyTracking(room);
     this.emitState(room);
     return { ok: true, data: undefined };
   }
@@ -611,20 +626,20 @@ export class RoomManager {
       switch (ev.type) {
         case 'dice':
           hasAnim = true;
-          est += 1100;
+          est += 2100;
           break;
         case 'move':
           hasAnim = true;
-          if (ev.mode === 'walk') est += Math.abs(ev.steps) * 250 + 950 + (ev.passedGo ? 500 : 0);
-          else est += 1150;
+          if (ev.mode === 'walk') est += Math.abs(ev.steps) * 440 + 1100 + (ev.passedGo ? 900 : 0);
+          else est += 1600;
           break;
         case 'card':
           hasAnim = true;
-          est += 4600;
+          est += 4800;
           break;
         case 'corner':
           hasAnim = true;
-          est += 1400;
+          est += 1600;
           break;
         case 'demolish':
         case 'blackoutSet':
@@ -632,21 +647,21 @@ export class RoomManager {
         case 'giftProperty':
         case 'sellProperty':
           hasAnim = true;
-          est += 1800;
+          est += 1900;
           break;
         case 'buy':
         case 'build':
         case 'festivalSet':
           hasAnim = true;
-          est += 600;
+          est += 700;
           break;
         case 'money':
           hasAnim = true;
-          est += 380;
+          est += 420;
           break;
         case 'nearWin':
           hasAnim = true;
-          est += 900;
+          est += 1000;
           break;
         case 'turnChange':
           hasAnim = true;
@@ -657,8 +672,8 @@ export class RoomManager {
       }
     }
     if (!hasAnim) return 0;
-    // Giới hạn an toàn 16 giây để người chơi đủ thời gian đọc thẻ Cơ Hội/Khí Vận nhưng phòng không bao giờ bị treo
-    return Math.min(16_000, Math.max(2_800, est + 2_000));
+    // Ngưỡng an toàn động 26 giây để không bao giờ bật đồng hồ sớm khi đi dài 12 bước + đọc thẻ Cơ Hội/Khí Vận
+    return Math.min(26_000, Math.max(3_500, est + 2_500));
   }
 
   private resetTurnDeadline(room: RoomInternal, now: number) {
@@ -690,6 +705,7 @@ export class RoomManager {
     const g = room.game;
     if (!g || g.phase !== 'gameOver' || room.status === 'finished') return;
     room.status = 'finished';
+    room.finishedAt = Date.now();
     this.stopRoomTimers(room);
     if (room.rng) {
       const reveal: FairReveal = {
@@ -701,6 +717,7 @@ export class RoomManager {
       room.reveal = reveal;
       this.cb.onReveal(room.roomId, reveal);
     }
+    this.updateEmptyTracking(room);
   }
 
   private applyGameAction(room: RoomInternal, playerId: string, action: Action, now: number): OpResult {
@@ -858,44 +875,113 @@ export class RoomManager {
     return { ok: true, data: msg };
   }
 
+  private markRoomOccupied(room: RoomInternal) {
+    room.emptySince = null;
+    if (room.finishedEmptyTimer) {
+      clearTimeout(room.finishedEmptyTimer);
+      room.finishedEmptyTimer = null;
+    }
+  }
+
+  private updateEmptyTracking(room: RoomInternal) {
+    const anyConnected = room.seats.some((s) => s.connected) || room.spectators.size > 0;
+    if (anyConnected) {
+      this.markRoomOccupied(room);
+      return;
+    }
+    if (room.emptySince === null) room.emptySince = Date.now();
+    if (room.status === 'finished' && !room.finishedEmptyTimer) {
+      room.finishedEmptyTimer = setTimeout(() => {
+        room.finishedEmptyTimer = null;
+        const stillEmpty = !room.seats.some((s) => s.connected) && room.spectators.size === 0;
+        if (stillEmpty && room.status === 'finished') {
+          this.destroyRoom(room.roomId);
+        }
+      }, FINISHED_EMPTY_TTL_MS);
+      room.finishedEmptyTimer.unref();
+    }
+  }
+
   private stopRoomTimers(room: RoomInternal) {
     if (room.tickTimer) {
       clearInterval(room.tickTimer);
       room.tickTimer = null;
     }
+    if (room.finishedEmptyTimer) {
+      clearTimeout(room.finishedEmptyTimer);
+      room.finishedEmptyTimer = null;
+    }
   }
 
-  private destroyRoom(roomId: string) {
+  private destroyRoom(roomId: string, reason?: string) {
     const room = this.rooms.get(roomId);
     if (!room) return;
+    const hadConnected = room.seats.some((s) => s.connected) || room.spectators.size > 0;
+    if (reason && hadConnected) {
+      this.cb.onRoomClosed?.(roomId, reason);
+    }
     this.stopRoomTimers(room);
     for (const s of room.seats) {
       if (s.disconnectTimer) {
         clearTimeout(s.disconnectTimer);
         s.disconnectTimer = null;
       }
-      if (s.socketId) this.sockets.delete(s.socketId);
+      if (s.socketId) {
+        this.sockets.delete(s.socketId);
+        this.lastChatAt.delete(s.socketId);
+      }
     }
-    for (const sid of room.spectators) this.sockets.delete(sid);
+    for (const sid of room.spectators) {
+      this.sockets.delete(sid);
+      this.lastChatAt.delete(sid);
+    }
+    room.spectators.clear();
+    room.chat.length = 0;
+    room.seats.length = 0;
+    room.game = null;
+    room.rng = null;
+    room.reveal = null;
     this.rooms.delete(roomId);
   }
 
-  private sweepIdleRooms() {
-    const now = Date.now();
+  runGarbageCollection(now = Date.now()): number {
+    let removed = 0;
     for (const room of Array.from(this.rooms.values())) {
       const anyConnected = room.seats.some((s) => s.connected) || room.spectators.size > 0;
-      const idleMs = now - room.lastActivityAt;
       if (!anyConnected) {
+        if (room.emptySince === null) room.emptySince = room.lastActivityAt;
+        const emptyMs = now - room.emptySince;
         const ttl = room.status === 'finished' ? FINISHED_EMPTY_TTL_MS : EMPTY_IDLE_TTL_MS;
-        if (idleMs > ttl) this.destroyRoom(room.roomId);
+        if (emptyMs >= ttl) {
+          this.destroyRoom(room.roomId);
+          removed++;
+        }
         continue;
       }
-      if (room.status === 'lobby' && idleMs > LOBBY_STALE_TTL_MS) {
-        this.destroyRoom(room.roomId);
-      } else if (room.status === 'finished' && idleMs > FINISHED_STALE_TTL_MS) {
-        this.destroyRoom(room.roomId);
+      if (room.status === 'finished') {
+        const finBase = room.finishedAt ?? room.lastActivityAt;
+        if (now - finBase >= FINISHED_STALE_TTL_MS) {
+          this.destroyRoom(
+            room.roomId,
+            'Phòng đã tự đóng sau 5 phút kết thúc ván để tối ưu máy chủ.',
+          );
+          removed++;
+        }
+        continue;
+      }
+      if (now - room.lastActivityAt >= IDLE_ROOM_TTL_MS) {
+        this.destroyRoom(
+          room.roomId,
+          'Phòng đã tự đóng do không có hoạt động trong 25 phút.',
+        );
+        removed++;
       }
     }
+    return removed;
+  }
+
+  private sweepIdleRooms() {
+    this.runGarbageCollection(Date.now());
   }
 
   shutdown() {

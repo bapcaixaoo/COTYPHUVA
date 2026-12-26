@@ -84,6 +84,20 @@ export class NetClient {
     this.socket.on('fair:reveal', (reveal: FairReveal) => {
       this.cb.onReveal(reveal);
     });
+
+    this.socket.on('room:closed', (payload: { roomId?: string; reason?: string }) => {
+      const roomId = payload?.roomId ?? store.state.session?.roomId ?? null;
+      if (roomId) saveRoomSessionToken(roomId, null);
+      store.state.session = null;
+      store.state.snapshot = null;
+      store.state.selectedCell = null;
+      store.state.modal = null;
+      store.state.cardBanner = null;
+      store.state.gameOverOpenedFor = null;
+      setUrlRoom(null);
+      store.toast(payload?.reason || 'Phòng đã tự đóng để giải phóng máy chủ.', 'warn', 4500);
+      store.emit('all');
+    });
   }
 
   private emitAck<T = undefined>(event: string, payload?: unknown): Promise<Ack<T>> {

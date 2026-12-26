@@ -14,8 +14,11 @@ import * as fire_flame_pillar from './effects/fire/flame-pillar.js';
 import * as water_splash from './effects/water/splash.js';
 import * as water_wave_crash from './effects/water/wave-crash.js';
 import * as nature_healing_bloom from './effects/nature/healing-bloom.js';
-import * as weather_cherry_blossoms from './effects/weather/cherry-blossoms.js';
+import * as nature_firefly_motes from './effects/nature/firefly-motes.js';
+import * as water_rainbow_bubbles from './effects/water/rainbow-bubbles.js';
 import * as critters_butterfly from './effects/critters/butterfly.js';
+import * as critters_bird from './effects/critters/bird.js';
+import * as critters_wisp from './effects/critters/wisp.js';
 import * as explosions_dirt_explosion from './effects/explosions/dirt-explosion.js';
 import * as explosions_small_explosion from './effects/explosions/small-explosion.js';
 import * as explosions_firework_burst from './effects/explosions/firework-burst.js';
@@ -50,8 +53,11 @@ export const PIXEL_FX_REGISTRY = {
   'water/splash': water_splash as unknown as PixelFxModule,
   'water/wave-crash': water_wave_crash as unknown as PixelFxModule,
   'nature/healing-bloom': nature_healing_bloom as unknown as PixelFxModule,
-  'weather/cherry-blossoms': weather_cherry_blossoms as unknown as PixelFxModule,
+  'nature/firefly-motes': nature_firefly_motes as unknown as PixelFxModule,
+  'water/rainbow-bubbles': water_rainbow_bubbles as unknown as PixelFxModule,
   'critters/butterfly': critters_butterfly as unknown as PixelFxModule,
+  'critters/bird': critters_bird as unknown as PixelFxModule,
+  'critters/wisp': critters_wisp as unknown as PixelFxModule,
   'explosions/dirt-explosion': explosions_dirt_explosion as unknown as PixelFxModule,
   'explosions/small-explosion': explosions_small_explosion as unknown as PixelFxModule,
   'explosions/firework-burst': explosions_firework_burst as unknown as PixelFxModule,

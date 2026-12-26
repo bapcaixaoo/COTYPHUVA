@@ -250,6 +250,7 @@ function handleToggleUltra(): void {
   const next = !store.state.ultraLight;
   store.setUltraLight(next);
   boardScene.setUltraLight(next);
+  pixelFx.setUltraLight(next);
   sound.play('ui_switch');
   store.toast(next ? 'Đã bật Chế độ Siêu nhẹ' : 'Đã tắt Chế độ Siêu nhẹ', 'info', 2000);
 }

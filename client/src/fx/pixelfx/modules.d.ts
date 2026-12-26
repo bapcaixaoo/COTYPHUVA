@@ -36,8 +36,11 @@ declare module '*/effects/fire/flame-pillar.js' { export const meta: import('./t
 declare module '*/effects/water/splash.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
 declare module '*/effects/water/wave-crash.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
 declare module '*/effects/nature/healing-bloom.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
-declare module '*/effects/weather/cherry-blossoms.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
+declare module '*/effects/nature/firefly-motes.js' { export const meta: import('./types').PixelFxMeta; export const draw: import('./types').PixelFxModule['draw']; }
 declare module '*/effects/critters/butterfly.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
+declare module '*/effects/critters/bird.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
+declare module '*/effects/critters/wisp.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
+declare module '*/effects/water/rainbow-bubbles.js' { export const meta: import('./types').PixelFxMeta; export const draw: import('./types').PixelFxModule['draw']; }
 declare module '*/effects/explosions/dirt-explosion.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
 declare module '*/effects/explosions/small-explosion.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }
 declare module '*/effects/explosions/firework-burst.js' { export const meta: import('./types').PixelFxMeta; export const create: import('./types').PixelFxModule['create']; }

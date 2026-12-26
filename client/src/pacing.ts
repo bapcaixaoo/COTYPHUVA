@@ -207,7 +207,8 @@ export class PacingController {
     this.fx.spawnFloatingMoney(amount, playerId, pos);
     pl.money += amount;
     this.onWorkingState(working);
-    await sleep(ms(280, 120));
+    // Dừng ~650ms để người chơi thấy rõ +200K qua vạch rồi mới nhảy tiếp
+    await sleep(ms(650, 260));
   }
 
   private async playBatch(batch: QueuedBatch, speed: number): Promise<void> {
@@ -291,11 +292,13 @@ export class PacingController {
           working.dice = [ev.d[0], ev.d[1]];
           this.onWorkingState(working);
           if (isDouble) {
-            store.pushAutoReaction(ev.playerId, 'emote_exclamations', 'Đổ đôi!', 2200);
-            store.toast(`Đổ Đôi ${ev.d[0]}-${ev.d[1]}! Đi thêm lượt`, 'ok', 2200);
-            await sleep(ms(480, 180));
+            store.pushAutoReaction(ev.playerId, 'emote_exclamations', 'Đổ đôi!', 2400);
+            store.toast(`Đổ Đôi ${ev.d[0]}-${ev.d[1]}! Đi thêm lượt`, 'ok', 2400);
+            // Giữ rõ 2 mặt xúc xắc & banner Đổ Đôi ~1.25s rồi mới bắt đầu bước ô đầu tiên
+            await sleep(ms(1250, 480));
           } else {
-            await sleep(ms(260, 110));
+            // Giữ rõ 2 mặt xúc xắc ~1.15s rồi mới bắt đầu bước ô đầu tiên
+            await sleep(ms(1150, 420));
           }
           break;
         }
@@ -386,11 +389,11 @@ export class PacingController {
                 speed: 1.25,
                 maxDuration: 1.2,
               });
-              this.pixelFx.spawn('water/wave-crash', {
-                anchor: { kind: 'cell', cellIndex: ev.to, offsetY: 8 },
-                scale: 1.05,
-                speed: 1.25,
-                maxDuration: 1.15,
+              this.pixelFx.spawn('water/rainbow-bubbles', {
+                anchor: { kind: 'cell', cellIndex: ev.to, offsetY: 4 },
+                scale: 1.15,
+                speed: 1.05,
+                maxDuration: 1.8,
                 decorative: true,
               });
             } else if (ev.mode === 'fly') {
@@ -402,8 +405,8 @@ export class PacingController {
               });
             }
 
-            // Dừng ~600ms để người chơi kịp nhìn rõ ô vừa đáp xuống
-            await sleep(ms(600, 260));
+            // Dừng ~800ms cho người chơi kịp nhìn rõ ô vừa đáp xuống
+            await sleep(ms(800, 320));
           }
           break;
         }
@@ -473,6 +476,21 @@ export class PacingController {
               scale: 1.15,
               speed: 1.35,
               maxDuration: 1.6,
+            });
+            this.pixelFx.spawn('water/rainbow-bubbles', {
+              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: 8 },
+              scale: 1.2,
+              speed: 1.1,
+              maxDuration: 2.1,
+              decorative: true,
+            });
+            this.pixelFx.spawn('critters/butterfly', {
+              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: -24 },
+              scale: 1.15,
+              speed: 1.1,
+              maxDuration: 2.4,
+              palette: ['#500724', '#9d174d', '#ec4899', '#f472b6', '#f9a8d4', '#fce7f3', '#ffffff'],
+              decorative: true,
             });
             this.sound.playFestival();
             store.showCornerBanner(

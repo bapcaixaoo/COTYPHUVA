@@ -49,6 +49,10 @@ const rooms = new RoomManager({
   onReveal: (roomId, reveal) => {
     io.to(roomId).emit('fair:reveal', reveal);
   },
+  onRoomClosed: (roomId, reason) => {
+    io.to(roomId).emit('room:closed', { roomId, reason });
+    io.in(roomId).socketsLeave(roomId);
+  },
 });
 
 // ----------------------------------------------------------------- API routes

@@ -6,20 +6,32 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { AIRPORT_INDEX, BOARD, BOARD_SIZE, FESTIVAL_INDEX, JAIL_INDEX, START_INDEX, isOwnable } from '../../../shared/board';
+import {
+  AIRPORT_INDEX,
+  BOARD,
+  BOARD_SIZE,
+  FESTIVAL_INDEX,
+  GROUP_COLORS,
+  JAIL_INDEX,
+  START_INDEX,
+  isOwnable,
+} from '../../../shared/board';
 import type { GameState, TokenKey } from '../../../shared/types';
 import type { CameraPreset, HoveredCellInfo } from '../state';
 import { ParticleSystem } from './particleSystem';
 import { TextureLibrary } from './tileTextures';
 
-// Bàn cờ 32 ô (4 góc + 7 ô/cạnh):
-// Tổng chiều dài 1 cạnh = CORNER*2 + 7*TILE_W = 1.92*2 + 7*1.24 = 3.84 + 8.68 = 12.52
-const CORNER = 1.92;
-const TILE_W = 1.24;
-const TILE_D = 1.92;
-const TILE_H = 0.26;
+// Bàn cờ 32 ô đúc nổi (Chunky Sculpted Board):
+// 4 góc (2.75) + 7 ô/cạnh (1.38) => Tổng cạnh ngoài = 2*2.75 + 7*1.38 = 15.16
+// Lòng trong gọn gàng (9.66 × 9.66) để 32 ô to rõ, nhà Lv1-Lv5 bề thế & không có khoảng trống chết!
+const CORNER = 2.75;
+const TILE_W = 1.38;
+const TILE_D = 2.75;
+const TILE_H = 0.44;
 const SURFACE_Y = TILE_H / 2;
-const EDGE_POS = 5.30; // CORNER/2 + 3.5*TILE_W = 0.96 + 4.34 = 5.30
+const EDGE_POS = 6.205; // CORNER/2 + 3.5*TILE_W = 1.375 + 4.83 = 6.205
+const LOT_Z = -0.26;
+const PAWN_LANE_Z = 1.08;
 
 const MODEL_PATHS = {
   // 4 quân cờ Con Vật
@@ -187,9 +199,9 @@ interface FloatingProp {
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  overview: { pos: [0, 14.5, 13.0], target: [0, 0, 0.35] },
-  follow: { pos: [0, 10.6, 10.4], target: [0, 0, 0.5] },
-  top: { pos: [0, 18.2, 0.01], target: [0, 0, 0] },
+  overview: { pos: [0, 14.2, 13.4], target: [0, 0, 0.45] },
+  follow: { pos: [0, 10.2, 10.2], target: [0, 0, 0.45] },
+  top: { pos: [0, 21.2, 0.01], target: [0, 0, 0] },
 };
 
 const FACE_INDEX_TO_VALUE = [3, 4, 1, 6, 2, 5];
@@ -394,7 +406,7 @@ export class BoardScene {
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
 
-    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.2, 95);
+    this.camera = new THREE.PerspectiveCamera(38, width / height, 0.2, 110);
     this.camera.position.set(...CAMERA_PRESETS.overview.pos);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -441,8 +453,8 @@ export class BoardScene {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 7;
-    this.controls.maxDistance = 24;
+    this.controls.minDistance = 8;
+    this.controls.maxDistance = 26;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.18;
     this.controls.minPolarAngle = 0.08;
     this.controls.target.set(...CAMERA_PRESETS.overview.target);
@@ -457,8 +469,8 @@ export class BoardScene {
     this.dirLight.castShadow = !initialUltraLight;
     this.dirLight.shadow.mapSize.set(1024, 1024);
     this.dirLight.shadow.camera.near = 2;
-    this.dirLight.shadow.camera.far = 42;
-    const d = 9.5;
+    this.dirLight.shadow.camera.far = 48;
+    const d = 11.2;
     this.dirLight.shadow.camera.left = -d;
     this.dirLight.shadow.camera.right = d;
     this.dirLight.shadow.camera.top = d;
@@ -471,16 +483,16 @@ export class BoardScene {
     this.scene.add(fillLight);
 
     // Geometry dùng chung
-    this.fallbackHouseGeo = new THREE.BoxGeometry(0.46, 0.36, 0.46);
-    this.fallbackHotelGeo = new THREE.BoxGeometry(0.62, 0.72, 0.56);
+    this.fallbackHouseGeo = new THREE.BoxGeometry(0.68, 0.58, 0.68);
+    this.fallbackHotelGeo = new THREE.BoxGeometry(0.88, 1.38, 0.82);
     this.fallbackHouseMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.55 });
     this.fallbackHotelMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 });
-    this.ownerLotPadGeo = new THREE.PlaneGeometry(TILE_W - 0.14, 0.92);
+    this.ownerLotPadGeo = new THREE.PlaneGeometry(TILE_W - 0.16, 1.24);
     this.ownerLotPadGeo.rotateX(-Math.PI / 2);
-    this.ownerFrameHGeo = new THREE.BoxGeometry(TILE_W - 0.05, 0.032, 0.065);
-    this.ownerFrameVGeo = new THREE.BoxGeometry(0.065, 0.032, TILE_D - 0.05);
-    this.plinthGeo = new THREE.BoxGeometry(0.76, 0.055, 0.76);
-    this.hotelPlinthGeo = new THREE.BoxGeometry(0.92, 0.075, 0.92);
+    this.ownerFrameHGeo = new THREE.BoxGeometry(TILE_W - 0.08, 0.044, 0.085);
+    this.ownerFrameVGeo = new THREE.BoxGeometry(0.085, 0.044, TILE_D - 0.08);
+    this.plinthGeo = new THREE.BoxGeometry(0.98, 0.08, 0.98);
+    this.hotelPlinthGeo = new THREE.BoxGeometry(1.12, 0.11, 1.12);
     this.goldTrimMat = new THREE.MeshStandardMaterial({
       color: '#facc15',
       emissive: '#d97706',
@@ -495,11 +507,11 @@ export class BoardScene {
       opacity: 0.52,
       depthWrite: false,
     });
-    this.tokenRingGeo = new THREE.RingGeometry(0.24, 0.35, 24);
+    this.tokenRingGeo = new THREE.RingGeometry(0.29, 0.42, 24);
     this.tokenRingGeo.rotateX(-Math.PI / 2);
-    this.rippleGeo = new THREE.RingGeometry(0.24, 0.4, 32);
+    this.rippleGeo = new THREE.RingGeometry(0.32, 0.52, 32);
     this.rippleGeo.rotateX(-Math.PI / 2);
-    this.festivalRingGeo = new THREE.RingGeometry(0.48, 0.62, 32);
+    this.festivalRingGeo = new THREE.RingGeometry(0.58, 0.74, 32);
     this.festivalRingGeo.rotateX(-Math.PI / 2);
     this.festivalRingMat = new THREE.MeshBasicMaterial({
       color: '#facc15',
@@ -646,8 +658,8 @@ export class BoardScene {
     this.particles = new ParticleSystem();
     this.scene.add(this.particles.group);
 
-    // 2 xúc xắc 3D
-    const dieGeo = new THREE.BoxGeometry(0.62, 0.62, 0.62);
+    // 2 xúc xắc 3D cỡ lớn trong Khay Đấu Xúc Xắc (Dice Arena)
+    const dieGeo = new THREE.BoxGeometry(0.78, 0.78, 0.78);
     const dieTex = this.textures.createDiceTextures();
     const dieMats = FACE_INDEX_TO_VALUE.map(
       (v) => new THREE.MeshStandardMaterial({ map: dieTex[v - 1], roughness: 0.32, metalness: 0.02 }),
@@ -659,8 +671,8 @@ export class BoardScene {
     const die2 = new THREE.Mesh(dieGeo, dieMats);
     die1.castShadow = true;
     die2.castShadow = true;
-    die1.position.set(-0.62, SURFACE_Y + 0.35, 2.02);
-    die2.position.set(0.62, SURFACE_Y + 0.35, 2.02);
+    die1.position.set(-0.78, SURFACE_Y + 0.52, 2.25);
+    die2.position.set(0.78, SURFACE_Y + 0.52, 2.25);
     die1.quaternion.copy(faceToTopQuaternion(1));
     die2.quaternion.copy(faceToTopQuaternion(6));
     this.diceMeshes = [die1, die2];
@@ -718,9 +730,9 @@ export class BoardScene {
     ocean.receiveShadow = true;
     this.outerWorldGroup.add(ocean);
 
-    // Vòng bọt biển trắng nhấp nhô quanh chân đảo bàn cờ
-    const foamShape = createRoundedSlabShape(7.95, 7.95, 1.25);
-    const foamHole = createRoundedSlabShape(7.05, 7.05, 0.85);
+    // Vòng bọt biển trắng nhấp nhô quanh chân đảo đá bàn cờ
+    const foamShape = createRoundedSlabShape(9.5, 9.5, 1.45);
+    const foamHole = createRoundedSlabShape(8.35, 8.35, 1.05);
     foamShape.holes.push(foamHole);
     const foamGeo = new THREE.ShapeGeometry(foamShape);
     foamGeo.rotateX(Math.PI / 2);
@@ -732,7 +744,7 @@ export class BoardScene {
       depthWrite: false,
     });
     this.seaFoamMesh = new THREE.Mesh(foamGeo, foamMat);
-    this.seaFoamMesh.position.y = -0.54;
+    this.seaFoamMesh.position.y = -0.78;
     this.outerWorldGroup.add(this.seaFoamMesh);
 
     this.sharedGeos.push(oceanGeo, foamGeo);
@@ -822,13 +834,13 @@ export class BoardScene {
     this.sharedMats.push(sandMat, turfMat);
 
     const islands = [
-      { x: -10.8, z: 7.4, s: 1.55, kind: 'tropical' },
-      { x: 10.6, z: 7.8, s: 1.4, kind: 'camp' },
-      { x: -11.4, z: -2.2, s: 1.7, kind: 'lighthouse' },
-      { x: 11.2, z: -1.8, s: 1.5, kind: 'tropical' },
-      { x: -9.8, z: -9.6, s: 1.35, kind: 'palm' },
-      { x: 9.8, z: -9.4, s: 1.65, kind: 'autumn' },
-      { x: 0.4, z: -11.2, s: 1.3, kind: 'pond' },
+      { x: -12.8, z: 9.2, s: 1.7, kind: 'tropical' },
+      { x: 12.8, z: 9.4, s: 1.55, kind: 'camp' },
+      { x: -13.6, z: -2.0, s: 1.85, kind: 'lighthouse' },
+      { x: 13.4, z: -1.8, s: 1.65, kind: 'tropical' },
+      { x: -11.6, z: -11.8, s: 1.5, kind: 'palm' },
+      { x: 11.6, z: -11.6, s: 1.8, kind: 'autumn' },
+      { x: 0.4, z: -13.2, s: 1.45, kind: 'pond' },
     ];
 
     const palmsTall: Array<{ x: number; y: number; z: number; rotY?: number; scale?: number }> = [];
@@ -883,29 +895,29 @@ export class BoardScene {
     const l = this.tileLayouts[JAIL_INDEX];
     this.jailCageGroup.position.set(l.x, SURFACE_Y, l.z);
     const barMat = new THREE.MeshStandardMaterial({ color: '#1e293b', metalness: 0.55, roughness: 0.4 });
-    const barGeo = new THREE.CylinderGeometry(0.032, 0.032, 1.05, 6);
-    const topGeo = new THREE.BoxGeometry(1.06, 0.07, 1.06);
+    const barGeo = new THREE.CylinderGeometry(0.044, 0.044, 1.42, 6);
+    const topGeo = new THREE.BoxGeometry(1.44, 0.095, 1.44);
     this.sharedMats.push(barMat);
     this.sharedGeos.push(barGeo, topGeo);
 
     const roof = new THREE.Mesh(topGeo, barMat);
-    roof.position.y = 1.02;
+    roof.position.y = 1.38;
     this.jailCageGroup.add(roof);
 
-    const offsets = [-0.46, -0.23, 0, 0.23, 0.46];
+    const offsets = [-0.62, -0.31, 0, 0.31, 0.62];
     for (const o of offsets) {
       const b1 = new THREE.Mesh(barGeo, barMat);
-      b1.position.set(o, 0.52, 0.48);
+      b1.position.set(o, 0.7, 0.65);
       const b2 = new THREE.Mesh(barGeo, barMat);
-      b2.position.set(o, 0.52, -0.48);
+      b2.position.set(o, 0.7, -0.65);
       const b3 = new THREE.Mesh(barGeo, barMat);
-      b3.position.set(0.48, 0.52, o);
+      b3.position.set(0.65, 0.7, o);
       const b4 = new THREE.Mesh(barGeo, barMat);
-      b4.position.set(-0.48, 0.52, o);
+      b4.position.set(-0.65, 0.7, o);
       this.jailCageGroup.add(b1, b2, b3, b4);
     }
 
-    const sirenGeo = new THREE.SphereGeometry(0.11, 10, 8);
+    const sirenGeo = new THREE.SphereGeometry(0.15, 10, 8);
     this.jailSirenRed = new THREE.MeshStandardMaterial({
       color: '#ef4444',
       emissive: '#ef4444',
@@ -917,9 +929,9 @@ export class BoardScene {
       emissiveIntensity: 0.2,
     });
     const sRed = new THREE.Mesh(sirenGeo, this.jailSirenRed);
-    sRed.position.set(-0.26, 1.12, 0);
+    sRed.position.set(-0.34, 1.52, 0);
     const sBlue = new THREE.Mesh(sirenGeo, this.jailSirenBlue);
-    sBlue.position.set(0.26, 1.12, 0);
+    sBlue.position.set(0.34, 1.52, 0);
     this.jailCageGroup.add(sRed, sBlue);
     this.sharedGeos.push(sirenGeo);
     this.sharedMats.push(this.jailSirenRed, this.jailSirenBlue);
@@ -928,102 +940,206 @@ export class BoardScene {
   }
 
   private buildBoardBase(): void {
-    // 1) Đế gỗ bo tròn nổi trên biển
-    const woodShape = createRoundedSlabShape(7.05, 7.05, 0.88);
-    const woodGeo = new THREE.ExtrudeGeometry(woodShape, {
-      depth: 0.44,
+    // 1) Tầng đá đảo tự nhiên (Layered Island Stone Cliff)
+    const cliffShape = createRoundedSlabShape(8.46, 8.46, 1.15);
+    const cliffGeo = new THREE.ExtrudeGeometry(cliffShape, {
+      depth: 0.62,
       bevelEnabled: true,
-      bevelThickness: 0.08,
-      bevelSize: 0.08,
+      bevelThickness: 0.14,
+      bevelSize: 0.14,
+      bevelSegments: 2,
+    });
+    cliffGeo.rotateX(Math.PI / 2);
+    const cliffMat = new THREE.MeshStandardMaterial({ color: '#9c8f7e', roughness: 0.9, metalness: 0.02 });
+    const cliffMesh = new THREE.Mesh(cliffGeo, cliffMat);
+    cliffMesh.position.y = -0.52;
+    cliffMesh.receiveShadow = true;
+    this.scene.add(cliffMesh);
+
+    // 2) Hộp gỗ gụ cao cấp bo cạnh (Carved Mahogany Box Base)
+    const woodShape = createRoundedSlabShape(7.92, 7.92, 0.96);
+    const woodGeo = new THREE.ExtrudeGeometry(woodShape, {
+      depth: 0.56,
+      bevelEnabled: true,
+      bevelThickness: 0.09,
+      bevelSize: 0.09,
       bevelSegments: 2,
     });
     woodGeo.rotateX(Math.PI / 2);
-    const woodMat = new THREE.MeshStandardMaterial({ color: '#854d27', roughness: 0.72, metalness: 0.04 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#7c431f', roughness: 0.68, metalness: 0.05 });
     const woodMesh = new THREE.Mesh(woodGeo, woodMat);
-    woodMesh.position.y = -0.1;
+    woodMesh.position.y = -0.02;
     woodMesh.receiveShadow = true;
     woodMesh.castShadow = true;
     this.scene.add(woodMesh);
 
-    // 2) Thảm cỏ viền đảo
-    const grassShape = createRoundedSlabShape(6.85, 6.85, 0.72);
-    const grassGeo = new THREE.ExtrudeGeometry(grassShape, { depth: 0.12, bevelEnabled: false });
-    grassGeo.rotateX(Math.PI / 2);
-    const grassMat = new THREE.MeshStandardMaterial({ color: '#69c96c', roughness: 0.88 });
-    const grassMesh = new THREE.Mesh(grassGeo, grassMat);
-    grassMesh.position.y = 0.02;
-    grassMesh.receiveShadow = true;
-    this.scene.add(grassMesh);
+    // 3) Viền vỉa hè lát đá sáng sạch chạy dọc 4 cạnh & rãnh gỗ tối giữa các ô
+    const curbShape = createRoundedSlabShape(7.72, 7.72, 0.72);
+    const curbGeo = new THREE.ExtrudeGeometry(curbShape, { depth: 0.14, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 1 });
+    curbGeo.rotateX(Math.PI / 2);
+    const curbMat = new THREE.MeshStandardMaterial({ color: '#ebe3d5', roughness: 0.82 });
+    const curbMesh = new THREE.Mesh(curbGeo, curbMat);
+    curbMesh.position.y = 0.02;
+    curbMesh.receiveShadow = true;
+    this.scene.add(curbMesh);
 
-    // 3) Công viên trung tâm (vừa khít bên trong vòng 32 ô: 8.68 x 8.68)
-    const centerGeo = new THREE.PlaneGeometry(8.68, 8.68);
+    const grooveGeo = new THREE.PlaneGeometry(15.22, 15.22);
+    grooveGeo.rotateX(-Math.PI / 2);
+    const grooveMat = new THREE.MeshStandardMaterial({ color: '#4a2c17', roughness: 0.9 });
+    const grooveMesh = new THREE.Mesh(grooveGeo, grooveMat);
+    grooveMesh.position.y = 0.028;
+    grooveMesh.receiveShadow = true;
+    this.scene.add(grooveMesh);
+
+    // 4) Sân công viên trung tâm thu gọn khít lòng 9.66 × 9.66 (hết khoảng trống chết)
+    const centerGeo = new THREE.PlaneGeometry(9.66, 9.66);
     centerGeo.rotateX(-Math.PI / 2);
-    const centerTex = this.textures.createCenterTexture(this.ultraLight ? 1 : 4);
+    const centerTex = this.textures.createCenterTexture(this.ultraLight ? 2 : 4);
     const centerMat = new THREE.MeshStandardMaterial({ map: centerTex, roughness: 0.85 });
     const centerMesh = new THREE.Mesh(centerGeo, centerMat);
-    centerMesh.position.y = SURFACE_Y - 0.028;
+    centerMesh.position.y = SURFACE_Y - 0.035;
     centerMesh.receiveShadow = true;
     this.scene.add(centerMesh);
 
-    // 4) Khay gỗ xúc xắc
-    const trayGeo = new THREE.BoxGeometry(2.28, 0.1, 1.34);
-    const trayMat = new THREE.MeshStandardMaterial({ color: '#8f5a32', roughness: 0.68 });
+    // 5) Khay Đấu Xúc Xắc đúc nổi cỡ lớn (Sculpted Dice Arena) ở trung tâm phía trước
+    const arenaGroup = new THREE.Group();
+    arenaGroup.position.set(0, SURFACE_Y - 0.01, 2.25);
+    const trayGeo = new THREE.BoxGeometry(3.48, 0.16, 2.16);
+    const trayMat = new THREE.MeshStandardMaterial({ color: '#784421', roughness: 0.62 });
     const trayBase = new THREE.Mesh(trayGeo, trayMat);
-    trayBase.position.set(0, SURFACE_Y - 0.01, 2.02);
     trayBase.receiveShadow = true;
-    this.scene.add(trayBase);
+    trayBase.castShadow = true;
+    arenaGroup.add(trayBase);
 
-    const feltGeo = new THREE.PlaneGeometry(2.04, 1.1);
+    const feltGeo = new THREE.PlaneGeometry(3.04, 1.72);
     feltGeo.rotateX(-Math.PI / 2);
     const feltMat = new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.92 });
     const felt = new THREE.Mesh(feltGeo, feltMat);
-    felt.position.set(0, SURFACE_Y + 0.044, 2.02);
+    felt.position.y = 0.084;
     felt.receiveShadow = true;
-    this.scene.add(felt);
+    arenaGroup.add(felt);
 
-    // 5) 2 chồng thẻ 3D
-    const deckGeo = new THREE.BoxGeometry(1.18, 0.2, 0.78);
-    const chanceDeckMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.5 });
-    const chestDeckMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.5 });
+    // 4 thành gỗ/đá bo quanh khay xúc xắc
+    const rimHGeo = new THREE.BoxGeometry(3.48, 0.28, 0.22);
+    const rimVGeo = new THREE.BoxGeometry(0.22, 0.28, 1.72);
+    const rimTop = new THREE.Mesh(rimHGeo, trayMat);
+    rimTop.position.set(0, 0.18, -0.97);
+    rimTop.castShadow = true;
+    const rimBot = new THREE.Mesh(rimHGeo, trayMat);
+    rimBot.position.set(0, 0.18, 0.97);
+    rimBot.castShadow = true;
+    const rimL = new THREE.Mesh(rimVGeo, trayMat);
+    rimL.position.set(-1.63, 0.18, 0);
+    rimL.castShadow = true;
+    const rimR = new THREE.Mesh(rimVGeo, trayMat);
+    rimR.position.set(1.63, 0.18, 0);
+    rimR.castShadow = true;
+    arenaGroup.add(rimTop, rimBot, rimL, rimR);
+    this.scene.add(arenaGroup);
+
+    // 6) 2 chồng thẻ 3D Cơ Hội & Khí Vận cỡ lớn rõ mặt thẻ
+    const deckGeo = new THREE.BoxGeometry(1.96, 0.34, 1.28);
+    const deckTopGeo = new THREE.PlaneGeometry(1.9, 1.22);
+    deckTopGeo.rotateX(-Math.PI / 2);
+    const chanceDeckMat = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.48 });
+    const chestDeckMat = new THREE.MeshStandardMaterial({ color: '#0ea5e9', roughness: 0.48 });
+    const chanceTopTex = this.textures.createDeckTopTexture('chance');
+    const chestTopTex = this.textures.createDeckTopTexture('chest');
+    const chanceTopMat = new THREE.MeshStandardMaterial({ map: chanceTopTex, roughness: 0.45 });
+    const chestTopMat = new THREE.MeshStandardMaterial({ map: chestTopTex, roughness: 0.45 });
+
+    const chanceGroup = new THREE.Group();
+    chanceGroup.position.set(-2.95, SURFACE_Y + 0.14, 2.15);
+    chanceGroup.rotation.y = 0.22;
     const chanceDeck = new THREE.Mesh(deckGeo, chanceDeckMat);
-    chanceDeck.position.set(-2.15, SURFACE_Y + 0.08, 1.92);
-    chanceDeck.rotation.y = 0.18;
     chanceDeck.castShadow = true;
-    this.scene.add(chanceDeck);
+    chanceDeck.receiveShadow = true;
+    const chanceTop = new THREE.Mesh(deckTopGeo, chanceTopMat);
+    chanceTop.position.y = 0.172;
+    chanceGroup.add(chanceDeck, chanceTop);
+    this.scene.add(chanceGroup);
 
+    const chestGroup = new THREE.Group();
+    chestGroup.position.set(2.95, SURFACE_Y + 0.14, -2.15);
+    chestGroup.rotation.y = -0.22;
     const chestDeck = new THREE.Mesh(deckGeo, chestDeckMat);
-    chestDeck.position.set(2.15, SURFACE_Y + 0.08, -1.92);
-    chestDeck.rotation.y = 0.18;
     chestDeck.castShadow = true;
-    this.scene.add(chestDeck);
+    chestDeck.receiveShadow = true;
+    const chestTop = new THREE.Mesh(deckTopGeo, chestTopMat);
+    chestTop.position.y = 0.172;
+    chestGroup.add(chestDeck, chestTop);
+    this.scene.add(chestGroup);
 
-    const regularGeo = new THREE.BoxGeometry(TILE_W, TILE_H, TILE_D);
-    const cornerGeo = new THREE.BoxGeometry(CORNER, TILE_H, CORNER);
-    const regularSideMat = new THREE.MeshStandardMaterial({ color: '#f3e7d1', roughness: 0.72 });
-    const regularTopPlaneGeo = new THREE.PlaneGeometry(TILE_W - 0.015, TILE_D - 0.015);
+    // 7) 32 khối gạch đúc nổi bo cạnh (Chunky Beveled Tile Blocks) có rãnh tách ô rõ rệt
+    const regShape = createRoundedSlabShape((TILE_W - 0.06) / 2, (TILE_D - 0.06) / 2, 0.08);
+    const regularGeo = new THREE.ExtrudeGeometry(regShape, {
+      depth: TILE_H - 0.06,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.03,
+      bevelSegments: 2,
+    });
+    regularGeo.rotateX(Math.PI / 2);
+    regularGeo.translate(0, (TILE_H - 0.06) / 2, 0);
+
+    const corShape = createRoundedSlabShape((CORNER - 0.06) / 2, (CORNER - 0.06) / 2, 0.12);
+    const cornerGeo = new THREE.ExtrudeGeometry(corShape, {
+      depth: TILE_H - 0.06,
+      bevelEnabled: true,
+      bevelThickness: 0.03,
+      bevelSize: 0.03,
+      bevelSegments: 2,
+    });
+    cornerGeo.rotateX(Math.PI / 2);
+    cornerGeo.translate(0, (TILE_H - 0.06) / 2, 0);
+
+    const regularSideMat = new THREE.MeshStandardMaterial({ color: '#ece0c8', roughness: 0.68 });
+    const regularTopPlaneGeo = new THREE.PlaneGeometry(TILE_W - 0.09, TILE_D - 0.09);
     regularTopPlaneGeo.rotateX(-Math.PI / 2);
-    const cornerTopPlaneGeo = new THREE.PlaneGeometry(CORNER - 0.015, CORNER - 0.015);
+    const cornerTopPlaneGeo = new THREE.PlaneGeometry(CORNER - 0.09, CORNER - 0.09);
     cornerTopPlaneGeo.rotateX(-Math.PI / 2);
-    const mortgageRegularGeo = new THREE.PlaneGeometry(TILE_W - 0.04, TILE_D - 0.04);
+    const mortgageRegularGeo = new THREE.PlaneGeometry(TILE_W - 0.1, TILE_D - 0.1);
     mortgageRegularGeo.rotateX(-Math.PI / 2);
-    const targetCornerGeo = new THREE.PlaneGeometry(CORNER - 0.06, CORNER - 0.06);
+    const targetCornerGeo = new THREE.PlaneGeometry(CORNER - 0.1, CORNER - 0.1);
     targetCornerGeo.rotateX(-Math.PI / 2);
+    const groupMoldingGeo = new THREE.BoxGeometry(TILE_W - 0.14, 0.055, 0.34);
 
     this.sharedGeos.push(
+      cliffGeo,
       woodGeo,
-      grassGeo,
+      curbGeo,
+      grooveGeo,
       centerGeo,
       trayGeo,
       feltGeo,
+      rimHGeo,
+      rimVGeo,
       deckGeo,
+      deckTopGeo,
       regularGeo,
       cornerGeo,
       regularTopPlaneGeo,
       cornerTopPlaneGeo,
       mortgageRegularGeo,
       targetCornerGeo,
+      groupMoldingGeo,
     );
-    this.sharedMats.push(woodMat, grassMat, centerMat, trayMat, feltMat, chanceDeckMat, chestDeckMat, regularSideMat);
+    this.sharedMats.push(
+      cliffMat,
+      woodMat,
+      curbMat,
+      grooveMat,
+      centerMat,
+      trayMat,
+      feltMat,
+      chanceDeckMat,
+      chestDeckMat,
+      chanceTopMat,
+      chestTopMat,
+      regularSideMat,
+    );
+
+    const groupMatCache = new Map<string, THREE.MeshStandardMaterial>();
 
     for (let i = 0; i < BOARD_SIZE; i++) {
       const layout = computeTileLayout(i);
@@ -1035,6 +1151,7 @@ export class BoardScene {
 
       const body = new THREE.Mesh(layout.isCorner ? cornerGeo : regularGeo, regularSideMat);
       body.receiveShadow = true;
+      body.castShadow = true;
       body.userData.cellIndex = i;
       tileGroup.add(body);
       this.tilePickMeshes.push(body);
@@ -1050,9 +1167,29 @@ export class BoardScene {
       tileGroup.add(topMesh);
       this.tilePickMeshes.push(topMesh);
 
+      // Gờ nổi 3D dải màu nhóm tỉnh thành (chỉ cho ô đất property)
+      const cell = BOARD[i];
+      if (cell.type === 'property' && cell.group) {
+        let gm = groupMatCache.get(cell.group);
+        if (!gm) {
+          gm = new THREE.MeshStandardMaterial({
+            color: GROUP_COLORS[cell.group],
+            roughness: 0.42,
+            metalness: 0.04,
+          });
+          groupMatCache.set(cell.group, gm);
+          this.sharedMats.push(gm);
+        }
+        const mold = new THREE.Mesh(groupMoldingGeo, gm);
+        mold.position.set(0, SURFACE_Y + 0.025, -TILE_D / 2 + 0.22);
+        mold.castShadow = true;
+        mold.receiveShadow = true;
+        tileGroup.add(mold);
+      }
+
       // Lớp highlight chọn ô (Lễ Hội / Sân Bay / Phá nhà / Cúp điện / Tặng / Bán)
       const tMesh = new THREE.Mesh(layout.isCorner ? targetCornerGeo : mortgageRegularGeo, this.targetMatAirport);
-      tMesh.position.y = SURFACE_Y + 0.024;
+      tMesh.position.y = SURFACE_Y + 0.032;
       tMesh.visible = false;
       tileGroup.add(tMesh);
       this.targetHighlights.set(i, tMesh);
@@ -1064,22 +1201,22 @@ export class BoardScene {
         const padMat = new THREE.MeshBasicMaterial({
           color: '#94a3b8',
           transparent: true,
-          opacity: 0.28,
+          opacity: 0.3,
           depthWrite: false,
         });
         this.sharedMats.push(frameMat, padMat);
 
         const lotPad = new THREE.Mesh(this.ownerLotPadGeo, padMat);
-        lotPad.position.set(0, SURFACE_Y + 0.006, -0.14);
+        lotPad.position.set(0, SURFACE_Y + 0.008, LOT_Z);
 
         const topBar = new THREE.Mesh(this.ownerFrameHGeo, frameMat);
-        topBar.position.set(0, SURFACE_Y + 0.016, -TILE_D / 2 + 0.04);
+        topBar.position.set(0, SURFACE_Y + 0.022, -TILE_D / 2 + 0.05);
         const botBar = new THREE.Mesh(this.ownerFrameHGeo, frameMat);
-        botBar.position.set(0, SURFACE_Y + 0.016, TILE_D / 2 - 0.04);
+        botBar.position.set(0, SURFACE_Y + 0.022, TILE_D / 2 - 0.05);
         const leftBar = new THREE.Mesh(this.ownerFrameVGeo, frameMat);
-        leftBar.position.set(-TILE_W / 2 + 0.04, SURFACE_Y + 0.016, 0);
+        leftBar.position.set(-TILE_W / 2 + 0.05, SURFACE_Y + 0.022, 0);
         const rightBar = new THREE.Mesh(this.ownerFrameVGeo, frameMat);
-        rightBar.position.set(TILE_W / 2 - 0.04, SURFACE_Y + 0.016, 0);
+        rightBar.position.set(TILE_W / 2 - 0.05, SURFACE_Y + 0.022, 0);
 
         padGroup.add(lotPad, topBar, botBar, leftBar, rightBar);
         padGroup.visible = false;
@@ -1087,13 +1224,13 @@ export class BoardScene {
         this.ownerPads.set(i, { group: padGroup, mat: frameMat, padMat });
 
         const festRing = new THREE.Mesh(this.festivalRingGeo, this.festivalRingMat);
-        festRing.position.set(0, SURFACE_Y + 0.032, -0.14);
+        festRing.position.set(0, SURFACE_Y + 0.036, LOT_Z);
         festRing.visible = false;
         tileGroup.add(festRing);
         this.festivalRings.set(i, festRing);
 
         const mortMesh = new THREE.Mesh(mortgageRegularGeo, this.mortgageMat);
-        mortMesh.position.y = SURFACE_Y + 0.012;
+        mortMesh.position.y = SURFACE_Y + 0.015;
         mortMesh.visible = false;
         tileGroup.add(mortMesh);
         this.mortgageOverlays.set(i, mortMesh);
@@ -1118,21 +1255,21 @@ export class BoardScene {
           const isRoad = key === 'roadStraight' || key === 'roadCrossing' || key === 'roadBend';
           const targetSize =
             key === 'fox' || key === 'duck' || key === 'panda' || key === 'penguin'
-              ? 0.62
+              ? 0.76
               : key === 'house1' || key === 'house2' || key === 'house3' || key === 'house4'
-                ? 0.84
+                ? 1.18
                 : key === 'hotel' || key === 'hotelLuxury' || key === 'hotelAlt'
-                  ? 1.18
+                  ? 1.85
                   : isRoad
-                    ? 1.02
+                    ? 1.12
                     : key === 'streetLight'
-                      ? 0.65
+                      ? 0.78
                       : key === 'fountain'
-                        ? 1.56
+                        ? 2.25
                         : key === 'landmarkA'
-                          ? 1.38
+                          ? 1.65
                           : key === 'landmarkB'
-                            ? 0.98
+                            ? 1.25
                             : key === 'parasolA' || key === 'parasolB'
                               ? 0.48
                               : key === 'awningWide'
@@ -1263,9 +1400,9 @@ export class BoardScene {
 
   private buildCenterDecor(): void {
     this.decorGroup.clear();
-    const y = SURFACE_Y - 0.025;
+    const y = SURFACE_Y - 0.032;
 
-    const R = 3.82;
+    const R = 4.25;
     const roadY = y + 0.002;
     const bendItems = [
       { x: R, y: roadY, z: R, rotY: 0 },
@@ -1277,73 +1414,85 @@ export class BoardScene {
     this.placeInstanced(
       this.decorGroup,
       'streetLight',
-      bendItems.map((c) => ({ x: c.x * 0.85, y, z: c.z * 0.85, rotY: c.rotY + Math.PI / 4 })),
+      bendItems.map((c) => ({ x: c.x * 0.84, y, z: c.z * 0.84, rotY: c.rotY + Math.PI / 4 })),
     );
 
     const straightItems: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
     const crossItems: Array<{ x: number; y: number; z: number; rotY?: number }> = [];
     for (let k = -3; k <= 3; k++) {
       const target = k === 0 ? crossItems : straightItems;
-      target.push({ x: k, y: roadY, z: R, rotY: 0 });
-      target.push({ x: k, y: roadY, z: -R, rotY: 0 });
-      target.push({ x: -R, y: roadY, z: k, rotY: Math.PI / 2 });
-      target.push({ x: R, y: roadY, z: k, rotY: Math.PI / 2 });
+      target.push({ x: k * 1.1, y: roadY, z: R, rotY: 0 });
+      target.push({ x: k * 1.1, y: roadY, z: -R, rotY: 0 });
+      target.push({ x: -R, y: roadY, z: k * 1.1, rotY: Math.PI / 2 });
+      target.push({ x: R, y: roadY, z: k * 1.1, rotY: Math.PI / 2 });
     }
     this.placeInstanced(this.decorGroup, 'roadStraight', straightItems);
     this.placeInstanced(this.decorGroup, 'roadCrossing', crossItems);
 
-    // Đài phun nước & dù che nắng
-    this.place(this.decorGroup, 'fountain', 0, y, -0.05, 0, 1.0);
-    this.place(this.decorGroup, 'parasolA', 1.48, y, 0.9, 0.35, 1.0);
-    this.place(this.decorGroup, 'parasolB', -1.48, y, 0.86, -0.45, 0.95);
+    // Quảng trường đá bát giác nâng tầng cho Đài Phun Nước trung tâm
+    const plazaGeo = new THREE.CylinderGeometry(2.05, 2.22, 0.14, 8);
+    const plazaMat = new THREE.MeshStandardMaterial({ color: '#f3ead8', roughness: 0.78 });
+    const plaza = new THREE.Mesh(plazaGeo, plazaMat);
+    plaza.position.set(0, y + 0.06, -0.55);
+    plaza.receiveShadow = true;
+    this.decorGroup.add(plaza);
+    this.sharedGeos.push(plazaGeo);
+    this.sharedMats.push(plazaMat);
 
-    // Hồ nước + cầu gỗ
-    const pondGeo = new THREE.CircleGeometry(0.92, 28);
+    this.place(this.decorGroup, 'fountain', 0, y + 0.13, -0.55, 0, 1.0);
+    this.place(this.decorGroup, 'parasolA', 1.88, y, 0.55, 0.35, 1.15);
+    this.place(this.decorGroup, 'parasolB', -1.88, y, 0.55, -0.45, 1.1);
+
+    // Hồ nước nhỏ + cầu gỗ gọn gàng góc trên-trái lòng công viên
+    const pondGeo = new THREE.CircleGeometry(1.12, 28);
     pondGeo.rotateX(-Math.PI / 2);
     const pondMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.22, metalness: 0.1 });
     const pond = new THREE.Mesh(pondGeo, pondMat);
-    pond.position.set(-2.12, y + 0.012, -0.68);
+    pond.position.set(-2.65, y + 0.015, -1.65);
     this.decorGroup.add(pond);
     this.sharedGeos.push(pondGeo);
     this.sharedMats.push(pondMat);
-    this.place(this.decorGroup, 'bridge', -2.12, y + 0.01, -0.68, 0.55, 0.9);
-    this.place(this.decorGroup, 'lilyLarge', -2.55, y + 0.018, -0.35, 0.4, 0.72);
-    this.place(this.decorGroup, 'treePalmShort', -2.85, y, -1.48, 0.4);
+    this.place(this.decorGroup, 'bridge', -2.65, y + 0.015, -1.65, 0.55, 1.05);
+    this.place(this.decorGroup, 'lilyLarge', -3.15, y + 0.022, -1.25, 0.4, 0.85);
+    this.place(this.decorGroup, 'treePalmShort', -3.35, y, -2.45, 0.4, 1.15);
 
-    // 2 toà nhà biểu tượng
-    this.place(this.decorGroup, 'landmarkA', -2.28, y, -2.45, Math.PI / 4, 0.9);
-    this.place(this.decorGroup, 'landmarkB', 2.32, y, 2.25, -Math.PI / 4, 0.9);
+    // 2 toà nhà biểu tượng + cụm cây rậm rạp vừa mắt
+    this.place(this.decorGroup, 'landmarkA', -2.95, y, -3.15, Math.PI / 4, 1.0);
+    this.place(this.decorGroup, 'landmarkB', 2.95, y, 2.75, -Math.PI / 4, 1.05);
 
     this.placeInstanced(this.decorGroup, 'treeOak', [
-      { x: 2.55, y, z: -0.15, rotY: 0.3 },
-      { x: -0.95, y, z: -2.65, rotY: 2.1 },
-      { x: -2.82, y, z: 1.05, rotY: 1.5 },
+      { x: 2.95, y, z: 0.15, rotY: 0.3, scale: 1.15 },
+      { x: -1.15, y, z: -3.25, rotY: 2.1, scale: 1.15 },
+      { x: -3.32, y, z: 0.82, rotY: 1.5, scale: 1.15 },
+      { x: 1.45, y, z: -3.25, rotY: 0.6, scale: 1.1 },
     ]);
     this.placeInstanced(this.decorGroup, 'treePine', [
-      { x: 1.72, y, z: -2.55, rotY: 1.1 },
-      { x: 2.82, y, z: 1.05, rotY: 0.7 },
+      { x: 2.15, y, z: -3.35, rotY: 1.1, scale: 1.12 },
+      { x: 3.35, y, z: 1.35, rotY: 0.7, scale: 1.12 },
+      { x: -3.45, y, z: -0.35, rotY: 2.0, scale: 1.05 },
     ]);
-    this.place(this.decorGroup, 'treeFall', 2.75, y, -1.25, 0.9, 0.85);
+    this.place(this.decorGroup, 'treeFall', 3.45, y, -0.75, 0.9, 1.05);
     this.placeInstanced(this.decorGroup, 'bush', [
-      { x: 1.52, y, z: 0.42, rotY: 0.4 },
-      { x: -1.38, y, z: 0.42, rotY: 1.2 },
-      { x: 0.92, y, z: -1.42, rotY: 2.2 },
+      { x: 1.82, y, z: -0.15, rotY: 0.4, scale: 1.15 },
+      { x: -1.82, y, z: -0.15, rotY: 1.2, scale: 1.15 },
+      { x: 1.05, y, z: -2.25, rotY: 2.2, scale: 1.15 },
+      { x: -1.15, y, z: -2.18, rotY: 0.9, scale: 1.15 },
     ]);
     this.placeInstanced(this.decorGroup, 'flowerYellow', [
-      { x: -2.75, y, z: -1.05, rotY: 0.2 },
-      { x: -1.12, y, z: 1.02, rotY: 0.8 },
+      { x: -3.1, y, z: -1.9, rotY: 0.2, scale: 1.2 },
+      { x: -1.45, y, z: 0.95, rotY: 0.8, scale: 1.2 },
     ]);
     this.placeInstanced(this.decorGroup, 'flowerRed', [
-      { x: -1.42, y, z: -0.1, rotY: 1.2 },
-      { x: 1.12, y, z: -2.18, rotY: 1.6 },
+      { x: -1.65, y, z: -0.65, rotY: 1.2, scale: 1.2 },
+      { x: 1.25, y, z: -2.75, rotY: 1.6, scale: 1.2 },
     ]);
     this.placeInstanced(this.decorGroup, 'flowerPurple', [
-      { x: 1.82, y, z: 0.12, rotY: 0.3 },
-      { x: 2.25, y, z: 0.62, rotY: 2.0 },
+      { x: 2.15, y, z: 0.12, rotY: 0.3, scale: 1.2 },
+      { x: 2.48, y, z: 0.72, rotY: 2.0, scale: 1.2 },
     ]);
-    this.place(this.decorGroup, 'mushroom', 2.52, y, -0.78, 0.6, 1.0);
-    this.place(this.decorGroup, 'charA', 1.2, y, -0.22, -Math.PI / 3);
-    this.place(this.decorGroup, 'charB', -1.2, y, -0.2, Math.PI / 3);
+    this.place(this.decorGroup, 'mushroom', 2.82, y, -0.45, 0.6, 1.2);
+    this.place(this.decorGroup, 'charA', 1.48, y, -0.58, -Math.PI / 3, 1.2);
+    this.place(this.decorGroup, 'charB', -1.48, y, -0.56, Math.PI / 3, 1.2);
   }
 
   private buildSpecialLandmarks(): void {
@@ -1355,27 +1504,35 @@ export class BoardScene {
       const l = this.tileLayouts[cellIdx];
       const cos = Math.cos(l.rotY);
       const sin = Math.sin(l.rotY);
-      this.place(this.landmarkLayer, key, l.x + lx * cos + lz * sin, grassY, l.z - lx * sin + lz * cos, l.rotY + rotY, scale);
+      this.place(
+        this.landmarkLayer,
+        key,
+        l.x + lx * cos + lz * sin,
+        grassY,
+        l.z - lx * sin + lz * cos,
+        l.rotY + rotY,
+        scale,
+      );
     };
 
-    // Ô 0 — BẮT ĐẦU: nhân vật vẫy chào + biển hiệu + hoa
-    placeOnEdge(START_INDEX, 'charA', 1.15, 1.15, -Math.PI * 0.75, 1.08);
-    placeOnEdge(START_INDEX, 'sign', 1.32, 0.62, -Math.PI / 4, 1.0);
-    placeOnEdge(START_INDEX, 'flowerRed', 1.28, 0.92, 0.4, 1.1);
+    // Ô 0 — BẮT ĐẦU: nhân vật vẫy chào + biển hiệu cỡ lớn
+    placeOnEdge(START_INDEX, 'charA', 1.65, 1.65, -Math.PI * 0.75, 1.38);
+    placeOnEdge(START_INDEX, 'sign', 1.85, 0.9, -Math.PI / 4, 1.32);
+    placeOnEdge(START_INDEX, 'flowerRed', 1.78, 1.28, 0.4, 1.32);
 
-    // Ô 8 — NHÀ TÙ: trạm gác
-    placeOnEdge(JAIL_INDEX, 'jailBldg', -1.18, 1.18, Math.PI * 0.75, 1.05);
+    // Ô 8 — NHÀ TÙ: trạm gác lớn
+    placeOnEdge(JAIL_INDEX, 'jailBldg', -1.68, 1.68, Math.PI * 0.75, 1.38);
 
-    // Ô 16 — LỄ HỘI: mái che rực rỡ + dù + lều + nhân vật ăn mừng
-    placeOnEdge(FESTIVAL_INDEX, 'awningWide', -1.15, -1.15, Math.PI * 0.25, 1.0);
-    placeOnEdge(FESTIVAL_INDEX, 'parasolA', -0.58, -1.32, 0.5, 0.95);
-    placeOnEdge(FESTIVAL_INDEX, 'parasolB', -1.32, -0.56, -0.4, 0.95);
-    placeOnEdge(FESTIVAL_INDEX, 'charC', -0.85, -1.05, Math.PI / 4, 1.05);
+    // Ô 16 — LỄ HỘI: mái che rực rỡ + dù + nhân vật ăn mừng
+    placeOnEdge(FESTIVAL_INDEX, 'awningWide', -1.62, -1.62, Math.PI * 0.25, 1.34);
+    placeOnEdge(FESTIVAL_INDEX, 'parasolA', -0.82, -1.85, 0.5, 1.28);
+    placeOnEdge(FESTIVAL_INDEX, 'parasolB', -1.85, -0.78, -0.4, 1.28);
+    placeOnEdge(FESTIVAL_INDEX, 'charC', -1.18, -1.48, Math.PI / 4, 1.35);
 
-    // Ô 24 — SÂN BAY: nhà ga + container + đèn đường băng chạy sáng
-    placeOnEdge(AIRPORT_INDEX, 'airportBldg', 1.18, -1.18, -Math.PI * 0.25, 1.05);
-    placeOnEdge(AIRPORT_INDEX, 'container', 1.28, -0.48, Math.PI / 2, 0.95);
-    const ledGeo = new THREE.SphereGeometry(0.065, 8, 8);
+    // Ô 24 — SÂN BAY: nhà ga lớn + container + đèn đường băng chạy sáng
+    placeOnEdge(AIRPORT_INDEX, 'airportBldg', 1.68, -1.68, -Math.PI * 0.25, 1.38);
+    placeOnEdge(AIRPORT_INDEX, 'container', 1.82, -0.7, Math.PI / 2, 1.28);
+    const ledGeo = new THREE.SphereGeometry(0.088, 8, 8);
     this.sharedGeos.push(ledGeo);
     const ap = this.tileLayouts[AIRPORT_INDEX];
     for (let k = 0; k < 5; k++) {
@@ -1387,15 +1544,15 @@ export class BoardScene {
       this.sharedMats.push(m);
       this.runwayLights.push(m);
       const led = new THREE.Mesh(ledGeo, m);
-      led.position.set(ap.x - 0.65 + k * 0.32, SURFACE_Y + 0.06, ap.z - 0.85);
+      led.position.set(ap.x - 0.9 + k * 0.45, SURFACE_Y + 0.08, ap.z - 1.18);
       this.landmarkLayer.add(led);
     }
 
-    // 4 Bãi Biển (ô 4, 12, 20, 28): cây dừa + dù biển + thuyền kayak + lửa trại
+    // 4 Bãi Biển (ô 4, 12, 20, 28): cây dừa + dù biển + thuyền kayak phóng to rõ nét
     for (const bIdx of [4, 12, 20, 28]) {
-      placeOnEdge(bIdx, 'treePalmBend', -0.35, 1.25, 0.4, 0.9);
-      placeOnEdge(bIdx, bIdx === 4 || bIdx === 20 ? 'parasolA' : 'parasolB', 0.35, 1.22, -0.3, 0.9);
-      placeOnEdge(bIdx, 'canoe', 0, 1.5, Math.PI / 2, 0.78);
+      placeOnEdge(bIdx, 'treePalmBend', -0.42, 1.68, 0.4, 1.28);
+      placeOnEdge(bIdx, bIdx === 4 || bIdx === 20 ? 'parasolA' : 'parasolB', 0.42, 1.64, -0.3, 1.28);
+      placeOnEdge(bIdx, 'canoe', 0, 2.02, Math.PI / 2, 1.12);
     }
   }
 
@@ -1464,38 +1621,38 @@ export class BoardScene {
     const cos = Math.cos(l.rotY);
     const sin = Math.sin(l.rotY);
     let lx = 0;
-    // Đứng sát lề/vỉa hè ngoài (+lz = +0.70) để quân cờ KHÔNG BAO GIỜ xuyên qua căn nhà giữa ô
-    let lz = l.isCorner ? 0.0 : 0.7;
+    // Đứng sát dải vỉa hè ngoài (+lz = +1.08) để quân cờ KHÔNG BAO GIỜ xuyên qua nhà lớn giữa ô
+    let lz = l.isCorner ? 0.0 : PAWN_LANE_Z;
 
     if (cellIdx === JAIL_INDEX && inJail) {
       const jailOffsets: [number, number][] = [
-        [0.2, -0.2],
-        [-0.2, -0.2],
-        [0.2, 0.2],
-        [-0.2, 0.2],
+        [0.32, -0.32],
+        [-0.32, -0.32],
+        [0.32, 0.32],
+        [-0.32, 0.32],
       ];
       [lx, lz] = jailOffsets[slotIndex % 4];
     } else if (totalOnCell > 1) {
       if (l.isCorner) {
         const cornerSpread: [number, number][] = [
-          [-0.36, 0.18],
-          [0.36, 0.18],
-          [-0.36, -0.26],
-          [0.36, -0.26],
+          [-0.48, 0.24],
+          [0.48, 0.24],
+          [-0.48, -0.36],
+          [0.48, -0.36],
         ];
         [lx, lz] = cornerSpread[slotIndex % cornerSpread.length];
       } else if (totalOnCell === 2) {
         const spread: [number, number][] = [
-          [-0.34, 0.7],
-          [0.34, 0.7],
+          [-0.38, PAWN_LANE_Z],
+          [0.38, PAWN_LANE_Z],
         ];
         [lx, lz] = spread[slotIndex % 2];
       } else {
         const spread: [number, number][] = [
-          [-0.36, 0.56],
-          [0.36, 0.56],
-          [-0.36, 0.8],
-          [0.36, 0.8],
+          [-0.4, PAWN_LANE_Z - 0.14],
+          [0.4, PAWN_LANE_Z - 0.14],
+          [-0.4, PAWN_LANE_Z + 0.12],
+          [0.4, PAWN_LANE_Z + 0.12],
         ];
         [lx, lz] = spread[slotIndex % spread.length];
       }
@@ -1506,10 +1663,9 @@ export class BoardScene {
   private getWalkWaypoint(cellIdx: number): { x: number; z: number } {
     const l = this.tileLayouts[cellIdx] ?? this.tileLayouts[0];
     if (l.isCorner) return { x: l.x, z: l.z };
-    const lz = 0.7;
     const sin = Math.sin(l.rotY);
     const cos = Math.cos(l.rotY);
-    return { x: l.x + lz * sin, z: l.z + lz * cos };
+    return { x: l.x + PAWN_LANE_Z * sin, z: l.z + PAWN_LANE_Z * cos };
   }
 
   private getTintedMaterial(
@@ -1560,19 +1716,34 @@ export class BoardScene {
     return 'house4';
   }
 
+  private clearDynamicMatchResources(): void {
+    this.tokenLayer.clear();
+    for (const tv of this.tokens.values()) {
+      if (tv.anim?.resolve) tv.anim.resolve();
+      tv.ringMat.dispose();
+    }
+    this.tokens.clear();
+    this.buildingLayer.clear();
+    this.buildingGroups.clear();
+    this.popAnims.length = 0;
+    this.tileShakeAnims.length = 0;
+    this.particles.clear();
+    for (const r of this.ripplePool) {
+      r.active = false;
+      r.mesh.visible = false;
+    }
+    this.activeRing.visible = false;
+    this.activeArrow.visible = false;
+    this.jailCageGroup.visible = false;
+    for (const p of this.ownerPads.values()) p.group.visible = false;
+    for (const r of this.festivalRings.values()) r.visible = false;
+    for (const m of this.mortgageOverlays.values()) m.visible = false;
+  }
+
   syncState(state: GameState | null, opts?: { skipTokens?: boolean; skipDice?: boolean }): void {
     this.lastState = state;
     if (!state) {
-      this.tokenLayer.clear();
-      this.tokens.clear();
-      this.activeRing.visible = false;
-      this.activeArrow.visible = false;
-      this.jailCageGroup.visible = false;
-      this.buildingLayer.clear();
-      this.buildingGroups.clear();
-      for (const p of this.ownerPads.values()) p.group.visible = false;
-      for (const r of this.festivalRings.values()) r.visible = false;
-      for (const m of this.mortgageOverlays.values()) m.visible = false;
+      this.clearDynamicMatchResources();
       this.requestRender();
       return;
     }
@@ -1613,8 +1784,8 @@ export class BoardScene {
           grp.position.set(layout.x, SURFACE_Y, layout.z);
           grp.rotation.y = layout.rotY;
 
-          const lotZ = -0.14;
-          let badgeY = 0.56;
+          const lotZ = LOT_Z;
+          let badgeY = 0.72;
 
           if (p.houses > 0) {
             const isHotel = p.houses === 5;
@@ -1635,12 +1806,12 @@ export class BoardScene {
               isBlackout,
             );
             const plinth = new THREE.Mesh(isHotel ? this.hotelPlinthGeo : this.plinthGeo, plinthMat);
-            plinth.position.set(0, isHotel ? 0.038 : 0.028, lotZ);
+            plinth.position.set(0, isHotel ? 0.055 : 0.04, lotZ);
             plinth.receiveShadow = true;
             grp.add(plinth);
 
             if (isHotel) {
-              const scale = 1.08;
+              const scale = 1.14;
               const hMesh = proto
                 ? proto.clone(true)
                 : new THREE.Mesh(this.fallbackHotelGeo, plinthMat);
@@ -1655,12 +1826,12 @@ export class BoardScene {
                 });
                 hMesh.scale.setScalar(scale);
               }
-              hMesh.position.set(0, proto ? 0.068 : 0.42, lotZ);
+              hMesh.position.set(0, proto ? 0.098 : 0.72, lotZ);
               grp.add(hMesh);
-              badgeY = 1.56;
+              badgeY = 2.38;
             } else {
-              // 1 căn nhà duy nhất chính giữa ô, kích thước lớn dần rõ rệt Lv1 -> Lv4
-              const levelScale = [0.5, 0.66, 0.83, 1.0][Math.max(0, Math.min(3, p.houses - 1))];
+              // 1 căn nhà lớn giữa ô, Lv1 đã to hơn con vật -> lớn dần ấn tượng Lv1 -> Lv4
+              const levelScale = [0.68, 0.82, 0.96, 1.08][Math.max(0, Math.min(3, p.houses - 1))];
               const hMesh = proto
                 ? proto.clone(true)
                 : new THREE.Mesh(this.fallbackHouseGeo, plinthMat);
@@ -1674,10 +1845,10 @@ export class BoardScene {
                   }
                 });
               }
-              hMesh.scale.setScalar(levelScale);
-              hMesh.position.set(0, proto ? 0.052 : 0.2 * levelScale, lotZ);
+              hMesh.scale.set(levelScale, levelScale * 1.1, levelScale);
+              hMesh.position.set(0, proto ? 0.072 : 0.3 * levelScale, lotZ);
               grp.add(hMesh);
-              badgeY = 0.28 + levelScale * 0.72;
+              badgeY = 0.42 + levelScale * 1.06;
             }
 
             // Huy hiệu cấp nhà gọn gàng mang màu chủ sở hữu
@@ -1687,6 +1858,7 @@ export class BoardScene {
               isBlackout ? '#334155' : isHotel ? '#b45309' : ownerColor,
               isHotel ? '#fef08a' : '#2d2016',
             );
+            lvlSprite.scale.set(isHotel ? 0.92 : 0.78, isHotel ? 0.34 : 0.29, 1);
             lvlSprite.position.set(0, badgeY, lotZ);
             grp.add(lvlSprite);
           }
@@ -1698,8 +1870,8 @@ export class BoardScene {
               '#a5b4fc',
               '#fde047',
             );
-            zSprite.scale.set(0.62, 0.24, 1);
-            zSprite.position.set(0, badgeY + (p.houses > 0 ? 0.28 : 0.06), lotZ);
+            zSprite.scale.set(0.76, 0.29, 1);
+            zSprite.position.set(0, badgeY + (p.houses > 0 ? 0.36 : 0.08), lotZ);
             grp.add(zSprite);
           }
 
@@ -1999,12 +2171,12 @@ export class BoardScene {
         durationMs: dur,
         target: d,
         startPos: [
-          new THREE.Vector3(-0.62, SURFACE_Y + 0.35, 2.02),
-          new THREE.Vector3(0.62, SURFACE_Y + 0.35, 2.02),
+          new THREE.Vector3(-0.78, SURFACE_Y + 0.52, 2.25),
+          new THREE.Vector3(0.78, SURFACE_Y + 0.52, 2.25),
         ],
         endPos: [
-          new THREE.Vector3(-0.6, SURFACE_Y + 0.35, 2.02),
-          new THREE.Vector3(0.6, SURFACE_Y + 0.35, 2.02),
+          new THREE.Vector3(-0.74, SURFACE_Y + 0.52, 2.25),
+          new THREE.Vector3(0.74, SURFACE_Y + 0.52, 2.25),
         ],
         spins: [
           new THREE.Euler(Math.PI * 3.5, Math.PI * 2.5, Math.PI * 1.5),
@@ -2074,7 +2246,7 @@ export class BoardScene {
           path.push((((from + k * dir) % BOARD_SIZE) + BOARD_SIZE) % BOARD_SIZE);
         }
         if (path[path.length - 1] !== to) path[path.length - 1] = to;
-        const stepMs = Math.round((this.ultraLight ? 95 : 220) * speedFactor);
+        const stepMs = Math.round((this.ultraLight ? 180 : 420) * speedFactor);
         tv.targetCell = to;
         tv.anim = {
           mode: 'walk',
@@ -2335,13 +2507,26 @@ export class BoardScene {
         const localT = segFloat - segIdx;
         const p1 = this.getWalkWaypoint(fromIdx);
         const p2 = this.getWalkWaypoint(toIdx);
-        tv.group.position.x = p1.x + (p2.x - p1.x) * localT;
-        tv.group.position.z = p1.z + (p2.z - p1.z) * localT;
-        const hop = Math.sin(localT * Math.PI);
-        tv.group.position.y = SURFACE_Y + hop * 0.65;
-        const sy = 0.85 + hop * 0.32;
-        const sxz = 1 / Math.sqrt(sy);
-        tv.bodyHolder.scale.set(sxz, sy, sxz);
+        if (localT < 0.85) {
+          // Pha bật nhảy vòng cung cao rõ rệt
+          const u = localT / 0.85;
+          tv.group.position.x = p1.x + (p2.x - p1.x) * u;
+          tv.group.position.z = p1.z + (p2.z - p1.z) * u;
+          const hop = Math.sin(u * Math.PI);
+          tv.group.position.y = SURFACE_Y + hop * 0.88;
+          const sy = 0.84 + hop * 0.34;
+          const sxz = 1 / Math.sqrt(sy);
+          tv.bodyHolder.scale.set(sxz, sy, sxz);
+        } else {
+          // Nhịp nghỉ micro ~63ms khi tiếp đất kèm cú nhún nảy nhẹ để kịp đếm từng ô
+          const landT = (localT - 0.85) / 0.15;
+          tv.group.position.x = p2.x;
+          tv.group.position.z = p2.z;
+          tv.group.position.y = SURFACE_Y;
+          const sy = 1 - Math.sin(landT * Math.PI) * 0.18;
+          const sxz = 1 / Math.sqrt(sy);
+          tv.bodyHolder.scale.set(sxz, sy, sxz);
+        }
         tv.group.rotation.y = Math.atan2(p2.x - p1.x, p2.z - p1.z);
       }
     }

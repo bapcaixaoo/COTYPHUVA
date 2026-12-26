@@ -66,9 +66,47 @@ export interface AnchorResolver {
   playerScreenPos: (playerId: string) => { x: number; y: number } | null;
 }
 
-const MAX_ACTIVE_NORMAL = 10;
+const MAX_ACTIVE_NORMAL = 12;
 const MAX_ACTIVE_ULTRA = 4;
+const MAX_DECORATIVE_NORMAL = 4;
 const RENDER_STEP_SEC = 1 / 30;
+
+const BUTTERFLY_PALETTES: string[][] = [
+  ['#422006', '#713f12', '#ca8a04', '#facc15', '#fef08a', '#fef9c3', '#ffffff'], // Vàng nắng
+  ['#042f2e', '#115e59', '#0d9488', '#2dd4bf', '#5eead4', '#ccfbf1', '#ffffff'], // Xanh ngọc
+  ['#431407', '#9a3412', '#ea580c', '#fb923c', '#fdba74', '#ffedd5', '#ffffff'], // Cam san hô
+  ['#2e1065', '#5b21b6', '#7c3aed', '#a78bfa', '#c4b5fd', '#ede9fe', '#ffffff'], // Tím oải hương
+  ['#500724', '#9d174d', '#ec4899', '#f472b6', '#f9a8d4', '#fce7f3', '#ffffff'], // Hồng phấn
+  ['#082f49', '#075985', '#0284c7', '#38bdf8', '#7dd3fc', '#e0f2fe', '#ffffff'], // Xanh dương sáng
+];
+
+const BIRD_PALETTES: string[][] = [
+  ['#082f49', '#0369a1', '#0284c7', '#38bdf8', '#7dd3fc', '#bae6fd', '#ffffff'],
+  ['#064e3b', '#047857', '#10b981', '#34d399', '#6ee7b7', '#a7f3d0', '#ffffff'],
+  ['#4c0519', '#9f1239', '#e11d48', '#fb7185', '#fda4af', '#ffe4e6', '#ffffff'],
+  ['#451a03', '#b45309', '#f59e0b', '#fbbf24', '#fde047', '#fef08a', '#ffffff'],
+];
+
+const FIREFLY_PALETTES: string[][] = [
+  ['#fde047', '#6ee7b7', '#f9a8d4', '#a5b4fc', '#7dd3fc', '#fdba74'],
+  ['#fef08a', '#facc15', '#34d399', '#2dd4bf', '#38bdf8', '#818cf8'],
+  ['#f9a8d4', '#fb7185', '#fde047', '#6ee7b7', '#c4b5fd', '#7dd3fc'],
+];
+
+const WISP_PALETTES: string[][] = [
+  ['#0a1f2e', '#0f3d52', '#14707e', '#1fa8a8', '#4fe0c8', '#a8fff0', '#ffffff'],
+  ['#2e1065', '#4c1d95', '#6d28d9', '#8b5cf6', '#c4b5fd', '#ede9fe', '#ffffff'],
+  ['#4a044e', '#86198f', '#c026d3', '#e879f9', '#f5d0fe', '#fae8ff', '#ffffff'],
+  ['#451a03', '#92400e', '#d97706', '#f59e0b', '#fde047', '#fef9c3', '#ffffff'],
+];
+
+const BUBBLE_PALETTES: string[][] = [
+  ['#7dd3fc', '#f9a8d4', '#fde047', '#6ee7b7', '#c4b5fd', '#fdba74'],
+  ['#38bdf8', '#2dd4bf', '#fde047', '#fb7185', '#a78bfa', '#ffffff'],
+  ['#a5b4fc', '#f472b6', '#5eead4', '#fef08a', '#7dd3fc', '#fda4af'],
+];
+
+const pickOne = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
 
 export class PixelFxOverlay {
   private readonly canvas: HTMLCanvasElement;
@@ -287,7 +325,21 @@ export class PixelFxOverlay {
     }, 2600);
   }
 
-  /** Bật/tắt hiệu ứng môi trường nhẹ ở rìa màn hình khi đang chơi */
+  /** Xoá ngay các hiệu ứng trang trí khi người chơi bật Chế độ Siêu nhẹ */
+  setUltraLight(on: boolean): void {
+    if (!on) return;
+    for (let i = this.instances.length - 1; i >= 0; i--) {
+      if (this.instances[i].decorative) {
+        const removed = this.instances.splice(i, 1)[0];
+        if (removed) this.releaseBuffer(removed.buf);
+      }
+    }
+    if (this.instances.length === 0) {
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    }
+  }
+
+  /** Bật/tắt hiệu ứng môi trường đa sắc (bươm bướm, đom đóm, chim nhỏ, bong bóng cầu vồng) */
   setPlayingAmbient(active: boolean): void {
     if (this.ambientActive === active) return;
     this.ambientActive = active;
@@ -301,30 +353,75 @@ export class PixelFxOverlay {
     if (this.ambientTimerId !== null || this.disposed) return;
     this.ambientTimerId = window.setInterval(() => {
       if (this.disposed || document.hidden || store.state.ultraLight || !this.ambientActive) return;
-      if (this.instances.length >= 2) return;
+      const decCount = this.instances.filter((s) => s.decorative).length;
+      if (decCount >= MAX_DECORATIVE_NORMAL) return;
+
+      const W = window.innerWidth;
+      const H = window.innerHeight;
       const isLeft = Math.random() < 0.5;
-      if (Math.random() < 0.5) {
+      const roll = Math.random();
+      const edgeX = isLeft ? 120 + Math.random() * 190 : W - 120 - Math.random() * 190;
+      const edgeY = 160 + Math.random() * (H - 310);
+
+      if (roll < 0.42) {
+        // Bươm bướm đa sắc bay lượn mềm mại
         this.spawn('critters/butterfly', {
-          anchor: {
-            kind: 'screen',
-            x: isLeft ? 150 + Math.random() * 140 : window.innerWidth - 180 - Math.random() * 120,
-            y: 180 + Math.random() * 240,
-          },
-          scale: 1.15,
-          maxDuration: 3.1,
+          anchor: { kind: 'screen', x: edgeX, y: edgeY },
+          scale: 0.92 + Math.random() * 0.44,
+          speed: 0.8 + Math.random() * 0.45,
+          maxDuration: 3.4 + Math.random() * 1.4,
+          alpha: 0.92,
+          palette: pickOne(BUTTERFLY_PALETTES),
+          flip: Math.random() < 0.5,
+          decorative: true,
+        });
+      } else if (roll < 0.64) {
+        // Đom đóm / đốm sáng kỳ ảo đa sắc
+        this.spawn('nature/firefly-motes', {
+          anchor: { kind: 'screen', x: isLeft ? edgeX : W * 0.5 + (Math.random() - 0.5) * 260, y: edgeY },
+          scale: 1.1 + Math.random() * 0.35,
+          speed: 0.9,
+          maxDuration: 4.5,
           alpha: 0.88,
+          palette: pickOne(FIREFLY_PALETTES),
+          decorative: true,
+        });
+      } else if (roll < 0.82) {
+        // Chim nhỏ nhiều màu lượn quanh Bãi Biển / rìa trời
+        this.spawn('critters/bird', {
+          anchor: { kind: 'screen', x: edgeX, y: 120 + Math.random() * 190 },
+          scale: 0.95 + Math.random() * 0.3,
+          speed: 0.95 + Math.random() * 0.25,
+          maxDuration: 2.8,
+          alpha: 0.9,
+          palette: pickOne(BIRD_PALETTES),
+          flip: !isLeft,
+          decorative: true,
+        });
+      } else if (roll < 0.92) {
+        // Bong bóng sáng cầu vồng quanh khu vực Lễ Hội / mặt biển
+        this.spawn('water/rainbow-bubbles', {
+          anchor: { kind: 'screen', x: edgeX, y: H - 150 - Math.random() * 180 },
+          scale: 1.05 + Math.random() * 0.35,
+          speed: 0.95,
+          maxDuration: 4.0,
+          alpha: 0.86,
+          palette: pickOne(BUBBLE_PALETTES),
           decorative: true,
         });
       } else {
-        this.spawn('weather/cherry-blossoms', {
-          anchor: { kind: 'screen', x: window.innerWidth * 0.5, y: 120 },
-          scale: 2.0,
-          maxDuration: 3.8,
-          alpha: 0.48,
+        // Đốm tinh linh đa sắc nhỏ nhẹ
+        this.spawn('critters/wisp', {
+          anchor: { kind: 'screen', x: edgeX, y: edgeY },
+          scale: 0.88 + Math.random() * 0.24,
+          speed: 0.9,
+          maxDuration: 3.1,
+          alpha: 0.82,
+          palette: pickOne(WISP_PALETTES),
           decorative: true,
         });
       }
-    }, 11500);
+    }, 3900);
   }
 
   private startLoop(): void {
