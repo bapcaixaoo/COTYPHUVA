@@ -362,7 +362,7 @@ export class SoundManager {
     if (!this.unlocked) this.unlock();
 
     const now = performance.now();
-    const minGap = THROTTLE_MS[key] ?? 0;
+    const minGap = THROTTLE_MS[key] ?? 50;
     if (minGap > 0) {
       const prev = this.lastPlayedAt.get(key) ?? 0;
       if (now - prev < minGap) return;

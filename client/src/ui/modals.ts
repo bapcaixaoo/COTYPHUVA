@@ -4,8 +4,10 @@ import { verifyReveal, type RollPurpose } from '../../../shared/fair';
 import type { RoomSnapshot } from '../../../shared/protocol';
 import type { GameState, WinKind } from '../../../shared/types';
 import type { NetClient } from '../net';
+import type { SoundManager } from '../sound';
 import { store } from '../state';
 import { TOKEN_META, animalAvatarSvg, copyText, esc, kIcon } from './dom';
+import { WardrobeController } from './wardrobeModal';
 
 const PURPOSE_LABELS: Record<RollPurpose, string> = {
   dice: 'Xúc xắc',
@@ -34,20 +36,37 @@ export class ModalsView {
     requestJail: number;
   } | null = null;
 
+  private readonly wardrobe: WardrobeController;
+
   constructor(
     private readonly root: HTMLElement,
     private readonly net: NetClient,
-  ) {}
+    sound: SoundManager,
+    onPauseBoard: (paused: boolean) => void,
+  ) {
+    this.wardrobe = new WardrobeController({
+      net,
+      sound,
+      onPauseBoard,
+      onClose: () => store.setModal(null),
+    });
+  }
 
   render(): void {
     const modal = store.state.modal;
     const snap = store.state.snapshot;
+    if (modal !== 'wardrobe') {
+      this.wardrobe.dispose();
+    }
     if (!modal) {
       this.tradeState = null;
       this.root.innerHTML = '';
       return;
     }
     switch (modal) {
+      case 'wardrobe':
+        this.wardrobe.mount(this.root);
+        break;
       case 'help':
         this.renderHelp();
         break;
@@ -105,7 +124,6 @@ export class ModalsView {
                 <tr><td><span class="kbd">B</span></td><td>Mua đất trống (cấp 0)</td></tr>
                 <tr><td><span class="kbd">D</span></td><td>Bỏ qua / đấu giá</td></tr>
                 <tr><td><span class="kbd">T</span></td><td>Mở hộp trao đổi đất</td></tr>
-                <tr><td><span class="kbd">R</span></td><td>Đặt lại camera Toàn cảnh</td></tr>
                 <tr><td><span class="kbd">L</span></td><td>Bật/tắt chế độ Siêu nhẹ</td></tr>
                 <tr><td><span class="kbd">M</span></td><td>Tắt/bật nhanh âm thanh</td></tr>
                 <tr><td><span class="kbd">F</span></td><td>Kiểm chứng Provably Fair</td></tr>

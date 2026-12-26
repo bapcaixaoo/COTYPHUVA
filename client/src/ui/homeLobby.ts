@@ -1,17 +1,23 @@
 import { EMOTE_KEYS, QUICK_CHATS, type RoomSnapshot } from '../../../shared/protocol';
-import { TOKENS, TOKEN_NAMES, type GameOptions, type TokenKey } from '../../../shared/types';
+import {
+  PLAYER_COLOR_CATALOG,
+  TOKEN_NAMES,
+  getPetById,
+  type GameOptions,
+} from '../../../shared/types';
 import { resolveEmoteUrl } from '../emotes';
 import type { NetClient } from '../net';
 import type { SoundManager } from '../sound';
-import { extractRoomIdInput, store } from '../state';
+import { extractRoomIdInput, store, type GraphicsMode } from '../state';
 import { bindAudioPopoverEvents, renderAudioPopoverHtml } from './audioPopover';
 import { TOKEN_META, animalAvatarSvg, boltSvg, chatSvg, copyText, esc, kIcon } from './dom';
 
 export interface HomeLobbyDeps {
   net: NetClient;
   sound: SoundManager;
-  onToggleUltra: () => void;
+  onSetGraphicsMode: (mode: GraphicsMode) => void;
   onOpenHelp: () => void;
+  onOpenWardrobe: () => void;
 }
 
 function summarizeOptions(opts: GameOptions): string {
@@ -74,6 +80,7 @@ export class HomeLobbyView {
     const s = store.state;
     const dotCls = s.connected ? 'ok' : s.connecting ? 'warn' : 'err';
     const dotTitle = s.connected ? 'Đã kết nối' : s.connecting ? 'Đang kết nối...' : 'Mất kết nối';
+    const curPet = getPetById(s.prefToken);
 
     this.root.innerHTML = `
       ${this.renderTopUtils()}
@@ -111,22 +118,28 @@ export class HomeLobbyView {
           </label>
 
           <div class="col" style="gap:6px;">
-            <span style="font-size:12px;font-weight:800;color:var(--ink-soft);">Chọn bạn đồng hành 3D</span>
-            <div class="token-cards">
-              ${TOKENS.map((t) => {
-                const m = TOKEN_META[t];
-                return `
-                  <button
-                    type="button"
-                    class="token-card ${s.prefToken === t ? 'selected' : ''}"
-                    data-token="${t}"
-                    style="--tok-bg:${m.bg};--tok-edge:${m.edge};"
-                  >
-                    ${animalAvatarSvg(t, 38)}
-                    <span>${m.label}</span>
-                  </button>`;
+            <span style="font-size:12px;font-weight:800;color:var(--ink-soft);">Chọn màu đại diện (8 màu nổi bật)</span>
+            <div class="color-swatches">
+              ${PLAYER_COLOR_CATALOG.map((c) => {
+                const selected = s.prefColor.toLowerCase() === c.hex.toLowerCase();
+                return `<button
+                  type="button"
+                  class="color-swatch ${selected ? 'selected' : ''}"
+                  data-pick-color="${c.hex}"
+                  style="--sw-bg:${c.hex};--sw-edge:${c.edge};"
+                  title="${esc(c.name)}"
+                >${selected ? '✓' : ''}</button>`;
               }).join('')}
             </div>
+          </div>
+
+          <div class="pet-preview-bar" style="--tok-bg:${curPet.bg};--tok-edge:${curPet.edge};">
+            <div class="ppb-avatar" style="border-color:${s.prefColor};">${animalAvatarSvg(curPet.id, 38)}</div>
+            <div class="grow" style="min-width:0;">
+              <strong style="font-family:var(--font-head);font-size:15px;display:block;line-height:1.1;">${esc(curPet.name)}</strong>
+              <span class="muted ellipsis" style="font-size:11.5px;font-weight:700;display:block;">${esc(curPet.desc)}</span>
+            </div>
+            <button type="button" class="btn btn-sm btn-soft" data-act="open-wardrobe">🎒 Tủ Đồ 3D</button>
           </div>
 
           <button class="btn btn-primary btn-lg" style="width:100%;" data-act="create-online" ${this.busy ? 'disabled' : ''}>
@@ -156,7 +169,10 @@ export class HomeLobbyView {
   }
 
   private bindSharedUtils(): void {
-    this.root.querySelector('[data-act="ultra"]')?.addEventListener('click', () => this.deps.onToggleUltra());
+    this.root.querySelector('[data-act="ultra"]')?.addEventListener('click', () => {
+      const next: GraphicsMode = store.state.ultraLight ? 'high' : 'ultra';
+      this.deps.onSetGraphicsMode(next);
+    });
     this.root.querySelector('[data-act="help"]')?.addEventListener('click', () => this.deps.onOpenHelp());
     this.root.querySelector('[data-act="pop-audio"]')?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -185,15 +201,25 @@ export class HomeLobbyView {
       }
     });
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-token]').forEach((btn) => {
+    this.root.querySelectorAll<HTMLButtonElement>('[data-pick-color]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const tok = btn.dataset.token as TokenKey;
-        store.savePrefs({ token: tok });
-        this.root.querySelectorAll('[data-token]').forEach((b) => b.classList.remove('selected'));
-        btn.classList.add('selected');
+        const hex = btn.dataset.pickColor!;
+        store.savePrefs({ color: hex });
+        this.root.querySelectorAll<HTMLButtonElement>('[data-pick-color]').forEach((sw) => {
+          const isSel = (sw.dataset.pickColor ?? '').toLowerCase() === hex.toLowerCase();
+          sw.classList.toggle('selected', isSel);
+          sw.textContent = isSel ? '✓' : '';
+        });
+        const av = this.root.querySelector<HTMLElement>('.ppb-avatar');
+        if (av) av.style.borderColor = hex;
         this.deps.sound.unlock();
         this.deps.sound.play('ui_select');
       });
+    });
+
+    q('[data-act="open-wardrobe"]')?.addEventListener('click', () => {
+      this.deps.sound.unlock();
+      this.deps.onOpenWardrobe();
     });
 
     q('[data-act="create-online"]')?.addEventListener('click', () => void this.doCreate());
@@ -204,12 +230,15 @@ export class HomeLobbyView {
   private async doCreate(roomId?: string): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    const btn = this.root.querySelector<HTMLButtonElement>('[data-act="create-online"]');
+    if (btn) btn.disabled = true;
     this.deps.sound.unlock();
     const s = store.state;
     const res = await this.deps.net.createRoom({
       roomId: roomId || undefined,
       name: s.prefName.trim() || undefined,
       token: s.prefToken,
+      color: s.prefColor,
       clientSeedPart: s.prefSeed.trim() || undefined,
     });
     this.busy = false;
@@ -230,11 +259,14 @@ export class HomeLobbyView {
       return;
     }
     this.busy = true;
+    const btn = this.root.querySelector<HTMLButtonElement>('[data-act="join-room"]');
+    if (btn) btn.disabled = true;
     this.deps.sound.unlock();
     const res = await this.deps.net.joinRoom({
       roomId,
       name: store.state.prefName.trim() || undefined,
       token: store.state.prefToken,
+      color: store.state.prefColor,
       clientSeedPart: store.state.prefSeed.trim() || undefined,
       createIfMissing: false,
     });
@@ -256,7 +288,10 @@ export class HomeLobbyView {
     const isSpec = store.isSpectator();
     const me = snap.seats.find((seat) => seat.id === myId) ?? null;
     const shareUrl = `${window.location.origin}/r/${snap.roomId}`;
-    const takenByOthers = new Set(snap.seats.filter((seat) => seat.id !== myId).map((seat) => seat.token));
+    const takenColors = new Map<string, string>();
+    for (const seat of snap.seats) {
+      if (seat.id !== myId) takenColors.set(seat.color.toLowerCase(), seat.name);
+    }
     const canStart = isHost && snap.seats.length >= 2;
     const show4 = s.expandLobby4 || snap.seats.length > 2;
 
@@ -274,12 +309,12 @@ export class HomeLobbyView {
     const renderSeat = (seat: RoomSnapshot['seats'][number]) => {
       const m = TOKEN_META[seat.token];
       return `
-        <div class="player-slot ${seat.id === myId ? 'me' : ''} ${seat.ready ? 'ready' : ''}">
-          <div style="width:60px;height:60px;border-radius:18px;background:${m.bg};border:2.5px solid #3d2e22;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 0 ${m.edge};">
+        <div class="player-slot ${seat.id === myId ? 'me' : ''} ${seat.ready ? 'ready' : ''}" style="border-top:5px solid ${esc(seat.color)};">
+          <div style="width:60px;height:60px;border-radius:18px;background:${m.bg};border:3px solid ${esc(seat.color)};display:flex;align-items:center;justify-content:center;box-shadow:0 3px 0 ${m.edge};">
             ${animalAvatarSvg(seat.token, 48)}
           </div>
           <div class="slot-name ellipsis">${esc(seat.name)}</div>
-          <div class="slot-car">${TOKEN_NAMES[seat.token]}</div>
+          <div class="slot-car"><span class="status-dot" style="background:${esc(seat.color)};width:9px;height:9px;margin-right:4px;"></span>${TOKEN_NAMES[seat.token]}</div>
           <div class="row wrap" style="justify-content:center;gap:5px;">
             ${seat.isHost ? `<span class="badge badge-gold">${kIcon('crown_a', { dark: true, cls: 'k-ico-sm' })} Chủ bàn</span>` : ''}
             ${seat.ready ? `<span class="badge badge-ok">Sẵn sàng!</span>` : `<span class="badge">Đang chuẩn bị</span>`}
@@ -493,21 +528,22 @@ export class HomeLobbyView {
           ${
             me
               ? `<div class="lobby-customize">
-                  <input type="text" maxlength="20" data-in="myName" value="${esc(focusedData?.kind === 'myName' ? focusedData.val : me.name)}" placeholder="Tên của bạn" />
-                  <div class="token-cards">
-                    ${TOKENS.map((t) => {
-                      const m = TOKEN_META[t];
-                      const taken = takenByOthers.has(t);
+                  <div class="row" style="gap:8px;width:100%;">
+                    <input class="grow" type="text" maxlength="20" data-in="myName" value="${esc(focusedData?.kind === 'myName' ? focusedData.val : me.name)}" placeholder="Tên của bạn" />
+                    <button type="button" class="btn btn-sm btn-soft" data-act="open-wardrobe">🎒 Tủ Đồ 3D</button>
+                  </div>
+                  <div class="color-swatches">
+                    ${PLAYER_COLOR_CATALOG.map((c) => {
+                      const takenBy = takenColors.get(c.hex.toLowerCase());
+                      const selected = me.color.toLowerCase() === c.hex.toLowerCase();
                       return `<button
                         type="button"
-                        class="token-card ${me.token === t ? 'selected' : ''}"
-                        data-pick-token="${t}"
-                        style="--tok-bg:${m.bg};--tok-edge:${m.edge};padding:5px 3px;"
-                        ${taken ? 'disabled title="Bạn khác chọn rồi"' : ''}
-                      >
-                        ${animalAvatarSvg(t, 30)}
-                        <span>${m.label}</span>
-                      </button>`;
+                        class="color-swatch ${selected ? 'selected' : ''}"
+                        data-lobby-color="${c.hex}"
+                        style="--sw-bg:${c.hex};--sw-edge:${c.edge};"
+                        title="${takenBy ? `${c.name} — đã chọn bởi ${takenBy}` : c.name}"
+                        ${takenBy ? 'disabled' : ''}
+                      >${takenBy ? '🔒' : selected ? '✓' : ''}</button>`;
                     }).join('')}
                   </div>
                 </div>`
@@ -639,11 +675,16 @@ export class HomeLobbyView {
       });
     }
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-pick-token]').forEach((btn) => {
+    q('[data-act="open-wardrobe"]')?.addEventListener('click', () => {
+      this.deps.sound.unlock();
+      this.deps.onOpenWardrobe();
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-lobby-color]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const tok = btn.dataset.pickToken as TokenKey;
-        store.savePrefs({ token: tok });
-        void this.deps.net.updatePlayer({ token: tok }).then((r) => {
+        const hex = btn.dataset.lobbyColor!;
+        store.savePrefs({ color: hex });
+        void this.deps.net.updatePlayer({ color: hex }).then((r) => {
           if (!r.ok) store.toast(r.error, 'err');
           else this.deps.sound.play('ui_select');
         });

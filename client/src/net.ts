@@ -25,6 +25,7 @@ export interface NetCallbacks {
 export class NetClient {
   readonly socket: Socket;
   private wasConnected = false;
+  private actionInFlight = false;
 
   constructor(private readonly cb: NetCallbacks) {
     this.socket = io({
@@ -165,8 +166,18 @@ export class NetClient {
     return this.emitAck('room:rematch');
   }
 
-  sendAction(action: Action): Promise<Ack> {
-    return this.emitAck('game:action', action);
+  async sendAction(action: Action): Promise<Ack> {
+    if (this.actionInFlight) {
+      return { ok: false, error: 'Đang xử lý thao tác trước đó...' };
+    }
+    this.actionInFlight = true;
+    store.state.actionBusy = true;
+    try {
+      return await this.emitAck('game:action', action);
+    } finally {
+      this.actionInFlight = false;
+      store.state.actionBusy = false;
+    }
   }
 
   sendAnimDone(seq: number): void {

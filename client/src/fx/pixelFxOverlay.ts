@@ -1,8 +1,7 @@
-// PixelFX 2D Canvas Overlay Engine
-// - Phủ nhẹ lên trên khung 3D (pointer-events: none)
-// - Quy đổi trực tiếp toạ độ 3D (ô đất / quân cờ / thẻ người chơi) -> màn hình (x, y) mỗi frame
-// - Tự động NGỦ (0% CPU) khi không có hiệu ứng nào đang chạy
-// - Giới hạn số hiệu ứng đồng thời (pool/cap) & tôn trọng Chế độ Siêu nhẹ
+// PixelFX 2D Canvas Overlay Engine — Tuyển chọn có Con Sứa phát sáng + Phân vùng môi trường + Tối ưu máy yếu
+// - DPR khóa tối đa 1.25; KHÔNG dùng ctx.shadowBlur hay ctx.filter
+// - Giới hạn cứng số hiệu ứng đồng thời (max 4 sứa, max 4 bươm bướm, max 2 đom đóm, cap trang trí 6)
+// - Tự động ngủ RAF khi document.hidden hoặc hết hiệu ứng đang chạy (0% CPU)
 import { clearFrame, composite, createFrame, createFx } from './pixelfx/core/index.js';
 import { PIXEL_FX_REGISTRY, type PixelFxId } from './pixelfx/registry';
 import type { PixelFxFrame, PixelFxInstance } from './pixelfx/types';
@@ -23,7 +22,9 @@ export interface SpawnPixelFxOptions {
   light?: number;
   alpha?: number;
   decorative?: boolean;
+  zoneTag?: 'jellyfish' | 'butterfly' | 'firefly';
   palette?: string[];
+  glow?: string[];
   core?: string[];
   sparks?: string[];
   seed?: number;
@@ -51,6 +52,7 @@ interface ActiveSlot {
   lightK: number;
   alpha: number;
   decorative: boolean;
+  zoneTag?: 'jellyfish' | 'butterfly' | 'firefly';
   elapsed: number;
   frameAccum: number;
   dirty: boolean;
@@ -59,6 +61,10 @@ interface ActiveSlot {
   ox: number;
   oy: number;
   buf: PooledBuffer;
+  driftVx: number;
+  driftVy: number;
+  baseX: number;
+  baseY: number;
 }
 
 export interface AnchorResolver {
@@ -68,42 +74,41 @@ export interface AnchorResolver {
 
 const MAX_ACTIVE_NORMAL = 12;
 const MAX_ACTIVE_ULTRA = 4;
-const MAX_DECORATIVE_NORMAL = 4;
-const RENDER_STEP_SEC = 1 / 30;
+const MAX_DECORATIVE_NORMAL = 6;
+const MAX_JELLYFISH = 4;
+const MAX_BUTTERFLY = 4;
+const MAX_FIREFLY = 2;
+const RENDER_STEP_SEC = 1 / 28;
 
-const BUTTERFLY_PALETTES: string[][] = [
-  ['#422006', '#713f12', '#ca8a04', '#facc15', '#fef08a', '#fef9c3', '#ffffff'], // Vàng nắng
-  ['#042f2e', '#115e59', '#0d9488', '#2dd4bf', '#5eead4', '#ccfbf1', '#ffffff'], // Xanh ngọc
-  ['#431407', '#9a3412', '#ea580c', '#fb923c', '#fdba74', '#ffedd5', '#ffffff'], // Cam san hô
-  ['#2e1065', '#5b21b6', '#7c3aed', '#a78bfa', '#c4b5fd', '#ede9fe', '#ffffff'], // Tím oải hương
-  ['#500724', '#9d174d', '#ec4899', '#f472b6', '#f9a8d4', '#fce7f3', '#ffffff'], // Hồng phấn
-  ['#082f49', '#075985', '#0284c7', '#38bdf8', '#7dd3fc', '#e0f2fe', '#ffffff'], // Xanh dương sáng
+const JELLYFISH_THEMES: Array<{ palette: string[]; glow: string[] }> = [
+  {
+    // Xanh ngọc phát sáng dịu
+    palette: ['#042f2e', '#0f4c4c', '#0d9488', '#14b8a6', '#2dd4bf', '#5eead4', '#ccfbf1', '#ffffff'],
+    glow: ['#083344', '#0891b2', '#22d3ee', '#cffafe'],
+  },
+  {
+    // Tím hồng phát sáng mềm
+    palette: ['#1e1038', '#3b1c6e', '#6d28d9', '#9333ea', '#c084fc', '#f0abfc', '#fae8ff', '#ffffff'],
+    glow: ['#0b3550', '#38bdf8', '#7dd3fc', '#e0f2fe'],
+  },
+  {
+    // Xanh dương đại dương trong trẻo
+    palette: ['#082f49', '#0c4a6e', '#0369a1', '#0284c7', '#38bdf8', '#7dd3fc', '#e0f2fe', '#ffffff'],
+    glow: ['#064e3b', '#10b981', '#5eead4', '#ccfbf1'],
+  },
 ];
 
-const BIRD_PALETTES: string[][] = [
-  ['#082f49', '#0369a1', '#0284c7', '#38bdf8', '#7dd3fc', '#bae6fd', '#ffffff'],
-  ['#064e3b', '#047857', '#10b981', '#34d399', '#6ee7b7', '#a7f3d0', '#ffffff'],
-  ['#4c0519', '#9f1239', '#e11d48', '#fb7185', '#fda4af', '#ffe4e6', '#ffffff'],
-  ['#451a03', '#b45309', '#f59e0b', '#fbbf24', '#fde047', '#fef08a', '#ffffff'],
+const BUTTERFLY_PALETTES: string[][] = [
+  ['#422006', '#713f12', '#ca8a04', '#facc15', '#fef08a', '#fef9c3', '#ffffff'],
+  ['#042f2e', '#115e59', '#0d9488', '#2dd4bf', '#5eead4', '#ccfbf1', '#ffffff'],
+  ['#431407', '#9a3412', '#ea580c', '#fb923c', '#fdba74', '#ffedd5', '#ffffff'],
+  ['#2e1065', '#5b21b6', '#7c3aed', '#a78bfa', '#c4b5fd', '#ede9fe', '#ffffff'],
+  ['#500724', '#9d174d', '#ec4899', '#f472b6', '#f9a8d4', '#fce7f3', '#ffffff'],
 ];
 
 const FIREFLY_PALETTES: string[][] = [
   ['#fde047', '#6ee7b7', '#f9a8d4', '#a5b4fc', '#7dd3fc', '#fdba74'],
   ['#fef08a', '#facc15', '#34d399', '#2dd4bf', '#38bdf8', '#818cf8'],
-  ['#f9a8d4', '#fb7185', '#fde047', '#6ee7b7', '#c4b5fd', '#7dd3fc'],
-];
-
-const WISP_PALETTES: string[][] = [
-  ['#0a1f2e', '#0f3d52', '#14707e', '#1fa8a8', '#4fe0c8', '#a8fff0', '#ffffff'],
-  ['#2e1065', '#4c1d95', '#6d28d9', '#8b5cf6', '#c4b5fd', '#ede9fe', '#ffffff'],
-  ['#4a044e', '#86198f', '#c026d3', '#e879f9', '#f5d0fe', '#fae8ff', '#ffffff'],
-  ['#451a03', '#92400e', '#d97706', '#f59e0b', '#fde047', '#fef9c3', '#ffffff'],
-];
-
-const BUBBLE_PALETTES: string[][] = [
-  ['#7dd3fc', '#f9a8d4', '#fde047', '#6ee7b7', '#c4b5fd', '#fdba74'],
-  ['#38bdf8', '#2dd4bf', '#fde047', '#fb7185', '#a78bfa', '#ffffff'],
-  ['#a5b4fc', '#f472b6', '#5eead4', '#fef08a', '#7dd3fc', '#fda4af'],
 ];
 
 const pickOne = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
@@ -115,6 +120,7 @@ export class PixelFxOverlay {
   private readonly bufferPool = new Map<string, PooledBuffer[]>();
   private rafId: number | null = null;
   private lastTickMs = 0;
+  private paused = false;
   private disposed = false;
 
   private blackoutCells: number[] = [];
@@ -134,6 +140,7 @@ export class PixelFxOverlay {
     this.ctx = this.canvas.getContext('2d')!;
     this.resize();
     window.addEventListener('resize', this.resize);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   get activeCount(): number {
@@ -144,14 +151,41 @@ export class PixelFxOverlay {
     return this.rafId !== null;
   }
 
+  private onVisibilityChange = (): void => {
+    if (document.hidden || this.paused) {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    } else if (this.instances.length > 0 && !this.disposed) {
+      this.startLoop();
+    }
+  };
+
+  /** Tạm ngủ RAF & ambient khi mở Modal Tủ Đồ 3D để 0% CPU nền */
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      if (this.rafId !== null) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = null;
+      }
+    } else if (!document.hidden && !this.disposed && this.instances.length > 0) {
+      this.startLoop();
+    }
+  }
+
   private resize = (): void => {
     const w = Math.max(320, window.innerWidth);
     const h = Math.max(240, window.innerHeight);
-    if (this.canvas.width !== w || this.canvas.height !== h) {
-      this.canvas.width = w;
-      this.canvas.height = h;
-      this.ctx.imageSmoothingEnabled = false;
-    }
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ctx.imageSmoothingEnabled = false;
   };
 
   private acquireBuffer(w: number, h: number): PooledBuffer {
@@ -206,7 +240,7 @@ export class PixelFxOverlay {
   }
 
   spawn(id: PixelFxId, opts: SpawnPixelFxOptions): void {
-    if (this.disposed || document.hidden) return;
+    if (this.disposed || document.hidden || this.paused) return;
     const ultra = store.state.ultraLight;
     if (ultra && opts.decorative) return;
 
@@ -221,7 +255,7 @@ export class PixelFxOverlay {
       if (dropped) this.releaseBuffer(dropped.buf);
     }
 
-    const scale = opts.scale ?? 1.5;
+    const scale = opts.scale ?? 1.4;
     let angle = opts.angle ?? 0;
     const extra: Record<string, unknown> = { ...(opts.extra ?? {}) };
 
@@ -234,14 +268,14 @@ export class PixelFxOverlay {
       const dist = Math.hypot(dx, dy);
       angle = Math.atan2(dy, dx);
       if (id === 'projectiles/magic-missile') {
-        extra.reach = Math.max(48, Math.min(180, dist / Math.max(0.8, scale)));
+        extra.reach = Math.max(48, Math.min(240, dist / Math.max(0.8, scale)));
         extra.height = 18;
       }
     }
 
     const [rawW, rawH] = mod.meta.size;
     const [rawOx, rawOy] = mod.meta.origin;
-    const w = Math.max(32, Math.min(360, rawW));
+    const w = Math.max(32, Math.min(340, rawW));
     const h = Math.max(32, Math.min(300, rawH));
 
     const fxOpts: Record<string, unknown> = {
@@ -254,13 +288,18 @@ export class PixelFxOverlay {
       ...extra,
     };
     if (opts.palette) fxOpts.palette = opts.palette;
+    if (opts.glow) fxOpts.glow = opts.glow;
     if (opts.core) fxOpts.core = opts.core;
     if (opts.sparks) fxOpts.sparks = opts.sparks;
 
     const fx = createFx(mod, fxOpts);
     const buf = this.acquireBuffer(w, h);
     const speed = opts.speed ?? 1.15;
-    const maxDuration = opts.maxDuration ?? (mod.meta.loop ? 2.2 : mod.meta.duration / speed + 0.15);
+    const maxDuration = opts.maxDuration ?? (mod.meta.loop ? 2.4 : mod.meta.duration / speed + 0.15);
+
+    const initPt = opts.anchor.kind === 'screen' ? { x: opts.anchor.x, y: opts.anchor.y } : { x: 0, y: 0 };
+    const driftVy = opts.zoneTag === 'jellyfish' ? -5.5 - Math.random() * 4 : 0;
+    const driftVx = opts.zoneTag === 'jellyfish' ? (Math.random() - 0.5) * 4 : 0;
 
     this.instances.push({
       id,
@@ -272,6 +311,7 @@ export class PixelFxOverlay {
       lightK: opts.light ?? 1.0,
       alpha: opts.alpha ?? 1.0,
       decorative: Boolean(opts.decorative),
+      zoneTag: opts.zoneTag,
       elapsed: 0,
       frameAccum: RENDER_STEP_SEC,
       dirty: true,
@@ -280,12 +320,16 @@ export class PixelFxOverlay {
       ox: rawOx,
       oy: rawOy,
       buf,
+      driftVx,
+      driftVy,
+      baseX: initPt.x,
+      baseY: initPt.y,
     });
 
     this.startLoop();
   }
 
-  /** Bắn tia năng lượng/đồng xu hướng từ nguồn tới đích */
+  /** Bắn tia năng lượng/pháo sáng hướng từ nguồn tới đích */
   spawnBeam(
     from: Exclude<FxAnchor, { kind: 'beam' }>,
     to: Exclude<FxAnchor, { kind: 'beam' }>,
@@ -296,8 +340,43 @@ export class PixelFxOverlay {
       anchor: { kind: 'beam', from, to },
       scale,
       speed: 1.45,
-      maxDuration: 1.15,
+      maxDuration: 1.1,
       palette,
+    });
+  }
+
+  /** Combo Con Sứa phát sáng + bọt sóng sáng mỗi khi đáp/mua 4 ô Bãi Biển */
+  spawnBeachJellyfishCombo(cellIndex: number): void {
+    const theme = pickOne(JELLYFISH_THEMES);
+    this.spawn('critters/jellyfish', {
+      anchor: { kind: 'cell', cellIndex, offsetY: -26 },
+      scale: 0.72,
+      speed: 1.05,
+      maxDuration: 2.8,
+      alpha: 0.94,
+      palette: theme.palette,
+      glow: theme.glow,
+      zoneTag: 'jellyfish',
+    });
+    this.spawn('water/splash', {
+      anchor: { kind: 'cell', cellIndex, offsetY: -4 },
+      scale: 1.25,
+      speed: 1.3,
+      maxDuration: 1.15,
+    });
+    this.spawn('water/bubbles', {
+      anchor: { kind: 'cell', cellIndex, offsetY: -8 },
+      scale: 0.95,
+      speed: 1.15,
+      maxDuration: 1.9,
+      decorative: true,
+    });
+    this.spawn('water/ripples', {
+      anchor: { kind: 'cell', cellIndex, offsetY: 6 },
+      scale: 1.0,
+      speed: 1.2,
+      maxDuration: 1.4,
+      decorative: true,
     });
   }
 
@@ -313,19 +392,19 @@ export class PixelFxOverlay {
     }
     if (this.blackoutTimerId !== null || this.disposed) return;
     this.blackoutTimerId = window.setInterval(() => {
-      if (this.disposed || document.hidden || store.state.ultraLight || this.blackoutCells.length === 0) return;
+      if (this.disposed || document.hidden || this.paused || store.state.ultraLight || this.blackoutCells.length === 0) return;
       const cellIdx = this.blackoutCells[Math.floor(Math.random() * this.blackoutCells.length)];
       this.spawn('lightning/zap-hit', {
-        anchor: { kind: 'cell', cellIndex: cellIdx, offsetY: -12 },
-        scale: 1.0,
+        anchor: { kind: 'cell', cellIndex: cellIdx, offsetY: -10 },
+        scale: 0.95,
         speed: 1.25,
         maxDuration: 0.72,
         decorative: true,
       });
-    }, 2600);
+    }, 2800);
   }
 
-  /** Xoá ngay các hiệu ứng trang trí khi người chơi bật Chế độ Siêu nhẹ */
+  /** Xoá ngay các hiệu ứng trang trí khi bật Siêu nhẹ */
   setUltraLight(on: boolean): void {
     if (!on) return;
     for (let i = this.instances.length - 1; i >= 0; i--) {
@@ -335,11 +414,11 @@ export class PixelFxOverlay {
       }
     }
     if (this.instances.length === 0) {
-      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      this.ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     }
   }
 
-  /** Bật/tắt hiệu ứng môi trường đa sắc (bươm bướm, đom đóm, chim nhỏ, bong bóng cầu vồng) */
+  /** Phân vùng môi trường ngoại vi: Con Sứa (mặt biển), Bươm bướm & Đom đóm (đảo góc & khu Lễ Hội) */
   setPlayingAmbient(active: boolean): void {
     if (this.ambientActive === active) return;
     this.ambientActive = active;
@@ -351,93 +430,128 @@ export class PixelFxOverlay {
       return;
     }
     if (this.ambientTimerId !== null || this.disposed) return;
+
+    // Gieo ngay 2 con sứa bơi nhẹ ở vùng biển ngoài khi mới vào trận
+    this.spawnAmbientJellyfish();
+    this.spawnAmbientJellyfish();
+
     this.ambientTimerId = window.setInterval(() => {
-      if (this.disposed || document.hidden || store.state.ultraLight || !this.ambientActive) return;
-      const decCount = this.instances.filter((s) => s.decorative).length;
+      if (this.disposed || document.hidden || this.paused || store.state.ultraLight || !this.ambientActive) return;
+      let decCount = 0;
+      let jellyCount = 0;
+      let bfCount = 0;
+      let ffCount = 0;
+      for (const s of this.instances) {
+        if (!s.decorative) continue;
+        decCount++;
+        if (s.zoneTag === 'jellyfish') jellyCount++;
+        else if (s.zoneTag === 'butterfly') bfCount++;
+        else if (s.zoneTag === 'firefly') ffCount++;
+      }
       if (decCount >= MAX_DECORATIVE_NORMAL) return;
 
-      const W = window.innerWidth;
-      const H = window.innerHeight;
-      const isLeft = Math.random() < 0.5;
       const roll = Math.random();
-      const edgeX = isLeft ? 120 + Math.random() * 190 : W - 120 - Math.random() * 190;
-      const edgeY = 160 + Math.random() * (H - 310);
-
-      if (roll < 0.42) {
-        // Bươm bướm đa sắc bay lượn mềm mại
-        this.spawn('critters/butterfly', {
-          anchor: { kind: 'screen', x: edgeX, y: edgeY },
-          scale: 0.92 + Math.random() * 0.44,
-          speed: 0.8 + Math.random() * 0.45,
-          maxDuration: 3.4 + Math.random() * 1.4,
-          alpha: 0.92,
-          palette: pickOne(BUTTERFLY_PALETTES),
-          flip: Math.random() < 0.5,
-          decorative: true,
-        });
-      } else if (roll < 0.64) {
-        // Đom đóm / đốm sáng kỳ ảo đa sắc
-        this.spawn('nature/firefly-motes', {
-          anchor: { kind: 'screen', x: isLeft ? edgeX : W * 0.5 + (Math.random() - 0.5) * 260, y: edgeY },
-          scale: 1.1 + Math.random() * 0.35,
-          speed: 0.9,
-          maxDuration: 4.5,
-          alpha: 0.88,
-          palette: pickOne(FIREFLY_PALETTES),
-          decorative: true,
-        });
-      } else if (roll < 0.82) {
-        // Chim nhỏ nhiều màu lượn quanh Bãi Biển / rìa trời
-        this.spawn('critters/bird', {
-          anchor: { kind: 'screen', x: edgeX, y: 120 + Math.random() * 190 },
-          scale: 0.95 + Math.random() * 0.3,
-          speed: 0.95 + Math.random() * 0.25,
-          maxDuration: 2.8,
-          alpha: 0.9,
-          palette: pickOne(BIRD_PALETTES),
-          flip: !isLeft,
-          decorative: true,
-        });
-      } else if (roll < 0.92) {
-        // Bong bóng sáng cầu vồng quanh khu vực Lễ Hội / mặt biển
-        this.spawn('water/rainbow-bubbles', {
-          anchor: { kind: 'screen', x: edgeX, y: H - 150 - Math.random() * 180 },
-          scale: 1.05 + Math.random() * 0.35,
-          speed: 0.95,
-          maxDuration: 4.0,
-          alpha: 0.86,
-          palette: pickOne(BUBBLE_PALETTES),
-          decorative: true,
-        });
-      } else {
-        // Đốm tinh linh đa sắc nhỏ nhẹ
-        this.spawn('critters/wisp', {
-          anchor: { kind: 'screen', x: edgeX, y: edgeY },
-          scale: 0.88 + Math.random() * 0.24,
-          speed: 0.9,
-          maxDuration: 3.1,
-          alpha: 0.82,
-          palette: pickOne(WISP_PALETTES),
-          decorative: true,
-        });
+      if (jellyCount < MAX_JELLYFISH && (roll < 0.5 || jellyCount < 2)) {
+        this.spawnAmbientJellyfish();
+      } else if (bfCount < MAX_BUTTERFLY && roll < 0.82) {
+        this.spawnAmbientButterfly();
+      } else if (ffCount < MAX_FIREFLY) {
+        this.spawnAmbientFirefly();
       }
-    }, 3900);
+    }, 3200);
+  }
+
+  private spawnAmbientJellyfish(): void {
+    if (store.state.ultraLight || this.disposed || document.hidden) return;
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    // 4 vùng mặt nước ngoại vi bên ngoài hình thoi (không bao giờ che chữ trên bàn cờ)
+    const zones: Array<[number, number]> = [
+      [W * (0.09 + Math.random() * 0.1), H * (0.28 + Math.random() * 0.14)],
+      [W * (0.81 + Math.random() * 0.1), H * (0.28 + Math.random() * 0.14)],
+      [W * (0.09 + Math.random() * 0.11), H * (0.68 + Math.random() * 0.14)],
+      [W * (0.80 + Math.random() * 0.11), H * (0.68 + Math.random() * 0.14)],
+    ];
+    const [x, y] = pickOne(zones);
+    const theme = pickOne(JELLYFISH_THEMES);
+    this.spawn('critters/jellyfish', {
+      anchor: { kind: 'screen', x, y },
+      scale: 0.68 + Math.random() * 0.24,
+      speed: 0.72 + Math.random() * 0.28,
+      maxDuration: 6.2 + Math.random() * 2.2,
+      alpha: 0.86,
+      palette: theme.palette,
+      glow: theme.glow,
+      decorative: true,
+      zoneTag: 'jellyfish',
+    });
+  }
+
+  private spawnAmbientButterfly(): void {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const spots: Array<[number, number]> = [
+      [W * 0.14, H * 0.18],
+      [W * 0.86, H * 0.18],
+      [W * 0.42 + Math.random() * W * 0.16, H * 0.11],
+      [W * 0.12, H * 0.82],
+      [W * 0.88, H * 0.82],
+    ];
+    const [x, y] = pickOne(spots);
+    this.spawn('critters/butterfly', {
+      anchor: { kind: 'screen', x, y },
+      scale: 0.85 + Math.random() * 0.35,
+      speed: 0.85 + Math.random() * 0.35,
+      maxDuration: 3.6 + Math.random() * 1.4,
+      alpha: 0.9,
+      palette: pickOne(BUTTERFLY_PALETTES),
+      flip: Math.random() < 0.5,
+      decorative: true,
+      zoneTag: 'butterfly',
+    });
+  }
+
+  private spawnAmbientFirefly(): void {
+    const W = window.innerWidth;
+    const x = W * (0.4 + Math.random() * 0.2);
+    const y = 70 + Math.random() * 80;
+    this.spawn('nature/firefly-motes', {
+      anchor: { kind: 'screen', x, y },
+      scale: 1.0 + Math.random() * 0.25,
+      speed: 0.88,
+      maxDuration: 4.8,
+      alpha: 0.85,
+      palette: pickOne(FIREFLY_PALETTES),
+      decorative: true,
+      zoneTag: 'firefly',
+    });
+  }
+
+  /** Hiệu ứng lấp lánh nhẹ khi đổi thú cưng trong Tủ Đồ */
+  spawnWardrobeSparkle(x: number, y: number): void {
+    if (store.state.ultraLight || this.disposed || this.paused) return;
+    this.spawn('pickups/power-star', {
+      anchor: { kind: 'screen', x, y },
+      scale: 1.0,
+      speed: 1.4,
+      maxDuration: 0.9,
+    });
   }
 
   private startLoop(): void {
-    if (this.rafId !== null || this.disposed) return;
+    if (this.rafId !== null || this.disposed || document.hidden || this.paused) return;
     this.lastTickMs = performance.now();
     this.rafId = requestAnimationFrame(this.tick);
   }
 
   private tick = (now: number): void => {
     this.rafId = null;
-    if (this.disposed) return;
+    if (this.disposed || document.hidden || this.paused) return;
 
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTickMs) / 1000));
     this.lastTickMs = now;
 
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     this.ctx.imageSmoothingEnabled = false;
 
     for (let i = this.instances.length - 1; i >= 0; i--) {
@@ -457,9 +571,15 @@ export class PixelFxOverlay {
         slot.dirty = true;
       }
 
-      const pt =
+      let pt =
         slot.anchor.kind === 'beam' ? this.resolvePoint(slot.anchor.from) : this.resolvePoint(slot.anchor);
       if (!pt) continue;
+      if (slot.zoneTag === 'jellyfish' && slot.anchor.kind === 'screen') {
+        pt = {
+          x: slot.baseX + slot.driftVx * slot.elapsed + Math.sin(slot.elapsed * 1.1) * 8,
+          y: slot.baseY + slot.driftVy * slot.elapsed,
+        };
+      }
 
       if (slot.dirty) {
         slot.dirty = false;
@@ -474,14 +594,14 @@ export class PixelFxOverlay {
       const drawX = Math.round(pt.x - slot.ox * slot.scale);
       const drawY = Math.round(pt.y - slot.oy * slot.scale);
 
+      const fadeIn = slot.decorative ? Math.min(1, slot.elapsed / 0.45) : 1;
       const fadeRemaining = slot.maxDuration - slot.elapsed;
-      const fadeAlpha = fadeRemaining < 0.3 ? Math.max(0, fadeRemaining / 0.3) : 1;
-      this.ctx.globalAlpha = slot.alpha * fadeAlpha;
+      const fadeOut = fadeRemaining < 0.4 ? Math.max(0, fadeRemaining / 0.4) : 1;
+      this.ctx.globalAlpha = slot.alpha * fadeIn * fadeOut;
       this.ctx.drawImage(slot.buf.canvas, drawX, drawY, drawW, drawH);
     }
     this.ctx.globalAlpha = 1;
 
-    // Tự động NGỦ (0% CPU) ngay khi hết hiệu ứng
     if (this.instances.length > 0) {
       this.rafId = requestAnimationFrame(this.tick);
     }
@@ -490,6 +610,7 @@ export class PixelFxOverlay {
   dispose(): void {
     this.disposed = true;
     window.removeEventListener('resize', this.resize);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;

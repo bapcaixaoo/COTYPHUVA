@@ -89,3 +89,51 @@ describe('RoomManager Garbage Collector & memory hygiene', () => {
     mgr.shutdown();
   });
 });
+
+describe('RoomManager Wardrobe pets & anti-duplicate colors', () => {
+  it('áp dụng đúng pet và color hợp lệ khi tạo phòng', () => {
+    const { mgr } = createManager();
+    const res = mgr.createRoom('s1', { name: 'An', token: 'dragon', color: 'royal' });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    expect(res.data.snapshot.seats[0].token).toBe('dragon');
+    expect(res.data.snapshot.seats[0].color).toBe('#7C3AED');
+    mgr.shutdown();
+  });
+
+  it('tự gán màu trống kế tiếp nếu người mới vào trùng màu', () => {
+    const { mgr } = createManager();
+    const c = mgr.createRoom('s1', { name: 'An', token: 'fox', color: 'coral' });
+    expect(c.ok).toBe(true);
+    if (!c.ok) return;
+    const roomId = c.data.snapshot.roomId;
+    const j = mgr.joinRoom('s2', { roomId, name: 'Bình', token: 'fox', color: 'coral' });
+    expect(j.ok).toBe(true);
+    if (!j.ok) return;
+    const seats = j.data.snapshot.seats;
+    expect(seats[0].color).toBe('#E63946');
+    expect(seats[1].color).not.toBe(seats[0].color);
+    // Cả 2 đều được phép dùng cùng pet nếu thích, phân biệt bằng màu
+    expect(seats[1].token).toBe('fox');
+    mgr.shutdown();
+  });
+
+  it('chặn đổi sang màu đang bị người khác chiếm và cho phép đổi sang màu/pet trống', () => {
+    const { mgr } = createManager();
+    const c = mgr.createRoom('s1', { name: 'An', token: 'cat', color: 'ocean' });
+    expect(c.ok).toBe(true);
+    if (!c.ok) return;
+    const roomId = c.data.snapshot.roomId;
+    mgr.joinRoom('s2', { roomId, name: 'Bình', token: 'dog', color: 'teal' });
+
+    const fail = mgr.updatePlayer('s2', { color: 'ocean' });
+    expect(fail.ok).toBe(false);
+
+    const okColor = mgr.updatePlayer('s2', { color: 'saffron', token: 'unicorn' });
+    expect(okColor.ok).toBe(true);
+
+    const s2 = mgr.createRoom('s3', { name: 'Chi' });
+    expect(s2.ok).toBe(true);
+    mgr.shutdown();
+  });
+});

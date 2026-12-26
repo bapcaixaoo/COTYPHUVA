@@ -17,17 +17,99 @@ export type Phase =
 export const TARGET_SELECT_SECONDS = 22;
 
 export type WinKind = 'monopoly3' | 'hotels6' | 'beaches4' | 'bankrupt' | 'time';
-export type TokenKey = 'fox' | 'duck' | 'panda' | 'penguin';
+export type TokenKey =
+  | 'fox'
+  | 'duck'
+  | 'panda'
+  | 'penguin'
+  | 'cat'
+  | 'dog'
+  | 'bunny'
+  | 'axolotl'
+  | 'dragon'
+  | 'unicorn'
+  | 'tiger'
+  | 'koala'
+  | 'parrot'
+  | 'crab';
 export type DeckKind = 'chance' | 'chest';
 
-export const PLAYER_COLORS = ['#ef4444', '#f59e0b', '#10b981', '#3b82f6'];
-export const TOKENS: TokenKey[] = ['fox', 'duck', 'panda', 'penguin'];
-export const TOKEN_NAMES: Record<TokenKey, string> = {
-  fox: 'Cáo Cam',
-  duck: 'Vịt Vàng',
-  panda: 'Gấu Trúc',
-  penguin: 'Cánh Cụt',
-};
+export type ColorId = 'coral' | 'ocean' | 'saffron' | 'royal' | 'teal' | 'peach' | 'tangerine' | 'forest';
+
+export interface PlayerColorOption {
+  id: ColorId;
+  name: string;
+  hex: string;
+  edge: string;
+}
+
+export const PLAYER_COLOR_CATALOG: readonly PlayerColorOption[] = [
+  { id: 'coral', name: 'Đỏ San Hô', hex: '#E63946', edge: '#991B1B' },
+  { id: 'ocean', name: 'Xanh Biển', hex: '#0077B6', edge: '#075985' },
+  { id: 'saffron', name: 'Vàng Nghệ', hex: '#F59E0B', edge: '#92400E' },
+  { id: 'royal', name: 'Tím Hoàng Gia', hex: '#7C3AED', edge: '#4C1D95' },
+  { id: 'teal', name: 'Xanh Ngọc', hex: '#0D9488', edge: '#115E59' },
+  { id: 'peach', name: 'Hồng Đào', hex: '#EC4899', edge: '#9D174D' },
+  { id: 'tangerine', name: 'Cam Rực', hex: '#EA580C', edge: '#9A3412' },
+  { id: 'forest', name: 'Xanh Lá Đậm', hex: '#15803D', edge: '#14532D' },
+] as const;
+
+export const PLAYER_COLORS: string[] = PLAYER_COLOR_CATALOG.map((c) => c.hex);
+
+export function resolveAllowedColor(raw?: string): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return undefined;
+  const byId = PLAYER_COLOR_CATALOG.find((c) => c.id === trimmed);
+  if (byId) return byId.hex;
+  const byHex = PLAYER_COLOR_CATALOG.find((c) => c.hex.toLowerCase() === trimmed);
+  return byHex?.hex;
+}
+
+export function getColorOptionByHex(hex?: string): PlayerColorOption {
+  const norm = (hex ?? '').trim().toLowerCase();
+  return PLAYER_COLOR_CATALOG.find((c) => c.hex.toLowerCase() === norm) ?? PLAYER_COLOR_CATALOG[0];
+}
+
+export interface PetInfo {
+  id: TokenKey;
+  name: string;
+  desc: string;
+  modelPath: string;
+  bg: string;
+  edge: string;
+  emoji: string;
+}
+
+export const PET_CATALOG: readonly PetInfo[] = [
+  { id: 'fox', name: 'Cáo Cam', desc: 'Nhanh nhẹn, tinh quái săn đất đẹp', modelPath: '/assets/kenney/animals/animal-fox.glb', bg: '#ffedd5', edge: '#c2410c', emoji: '🦊' },
+  { id: 'duck', name: 'Vịt Vàng', desc: 'Đáng yêu nhưng chốt kèo cực gắt', modelPath: '/assets/kenney/animals/animal-chick.glb', bg: '#fef9c3', edge: '#a16207', emoji: '🐥' },
+  { id: 'panda', name: 'Gấu Trúc', desc: 'Trầm tĩnh tích lũy xây Khách Sạn', modelPath: '/assets/kenney/animals/animal-panda.glb', bg: '#d1fae5', edge: '#047857', emoji: '🐼' },
+  { id: 'penguin', name: 'Cánh Cụt', desc: 'Lạnh lùng lướt sóng thu tiền thuê', modelPath: '/assets/kenney/animals/animal-penguin.glb', bg: '#dbeafe', edge: '#1d4ed8', emoji: '🐧' },
+  { id: 'cat', name: 'Mèo Mướp', desc: 'Mềm mại nhưng rất giỏi mặc cả', modelPath: '/assets/kenney/animals/animal-cat.glb', bg: '#fce7f3', edge: '#be185d', emoji: '🐱' },
+  { id: 'dog', name: 'Cún Cưng', desc: 'Trung thành giữ trọn dãy đất màu', modelPath: '/assets/kenney/animals/animal-dog.glb', bg: '#fef3c7', edge: '#b45309', emoji: '🐶' },
+  { id: 'bunny', name: 'Thỏ Trắng', desc: 'Bật nhảy nhẹ nhàng qua ô thu thuế', modelPath: '/assets/kenney/animals/animal-bunny.glb', bg: '#f3e8ff', edge: '#7e22ce', emoji: '🐰' },
+  { id: 'axolotl', name: 'Axolotl', desc: 'Thủy quái hồng dễ thương vùng biển', modelPath: '/assets/kenney/animals/animal-axolotl.glb', bg: '#ffe4e6', edge: '#be123c', emoji: '🩷' },
+  { id: 'dragon', name: 'Rồng Nhỏ', desc: 'Hơi thở tỷ phú thống trị bản đồ', modelPath: '/assets/kenney/animals/animal-dragon.glb', bg: '#dcfce7', edge: '#15803d', emoji: '🐲' },
+  { id: 'unicorn', name: 'Kỳ Lân', desc: 'Lấp lánh may mắn rút thẻ Khí Vận', modelPath: '/assets/kenney/animals/animal-unicorn.glb', bg: '#fae8ff', edge: '#a21caf', emoji: '🦄' },
+  { id: 'tiger', name: 'Hổ Con', desc: 'Mạnh mẽ mở rộng đế chế nhà đất', modelPath: '/assets/kenney/animals/animal-tiger.glb', bg: '#ffedd5', edge: '#c2410c', emoji: '🐯' },
+  { id: 'koala', name: 'Gấu Koala', desc: 'Ôm chặt Bãi Biển không chịu buông', modelPath: '/assets/kenney/animals/animal-koala.glb', bg: '#e2e8f0', edge: '#475569', emoji: '🐨' },
+  { id: 'parrot', name: 'Vẹt Biển', desc: 'Rực rỡ sắc màu bay khắp Sân Bay', modelPath: '/assets/kenney/animals/animal-parrot.glb', bg: '#cffafe', edge: '#0e7490', emoji: '🦜' },
+  { id: 'crab', name: 'Cua Đỏ', desc: 'Chúa đảo Bãi Biển, kẹp chặt ví đối thủ', modelPath: '/assets/kenney/animals/animal-crab.glb', bg: '#fee2e2', edge: '#b91c1c', emoji: '🦀' },
+] as const;
+
+export const TOKENS: TokenKey[] = PET_CATALOG.map((p) => p.id);
+export const TOKEN_NAMES: Record<TokenKey, string> = PET_CATALOG.reduce(
+  (acc, p) => {
+    acc[p.id] = p.name;
+    return acc;
+  },
+  {} as Record<TokenKey, string>,
+);
+
+export function getPetById(id?: string): PetInfo {
+  return PET_CATALOG.find((p) => p.id === id) ?? PET_CATALOG[0];
+}
 
 export interface PlayerState {
   id: string;

@@ -18,7 +18,7 @@ import { NetClient } from './net';
 import { PacingController } from './pacing';
 import { BoardScene } from './scene/boardScene';
 import { SoundManager } from './sound';
-import { loadRoomSessionToken, parseRoomIdFromPath, store, type CameraPreset } from './state';
+import { loadRoomSessionToken, parseRoomIdFromPath, store, type GraphicsMode } from './state';
 import { esc } from './ui/dom';
 import { GameHudView } from './ui/gameHud';
 import { HomeLobbyView } from './ui/homeLobby';
@@ -145,6 +145,13 @@ const boardScene = new BoardScene(
   () => {
     updateSpeech3DPositions();
   },
+  () => {
+    if (store.triggerAutoDegrade()) {
+      boardScene.setUltraLight(true);
+      pixelFx.setUltraLight(true);
+      store.toast('Đã tự tối ưu đồ họa cho mượt hơn', 'info', 3400);
+    }
+  },
 );
 
 pixelFx = new PixelFxOverlay(fxLayer, {
@@ -177,7 +184,6 @@ function commitSnapshot(snapshot: RoomSnapshot): void {
   }
 
   const inGame = snapshot.status === 'playing' || snapshot.status === 'finished';
-  boardScene.setLobbyMode(!inGame);
   boardScene.syncState(snapshot.game);
   boardScene.setSelectedCell(inGame ? store.state.selectedCell : null);
   if (inGame && snapshot.game) {
@@ -246,13 +252,18 @@ const pacing = new PacingController(
   },
 );
 
-function handleToggleUltra(): void {
-  const next = !store.state.ultraLight;
-  store.setUltraLight(next);
-  boardScene.setUltraLight(next);
-  pixelFx.setUltraLight(next);
+function handleSetGraphicsMode(mode: GraphicsMode): void {
+  const effectiveUltra = store.setGraphicsMode(mode);
+  boardScene.setAutoDegradeEnabled(mode === 'auto');
+  boardScene.setUltraLight(effectiveUltra);
+  pixelFx.setUltraLight(effectiveUltra);
   sound.play('ui_switch');
-  store.toast(next ? 'Đã bật Chế độ Siêu nhẹ' : 'Đã tắt Chế độ Siêu nhẹ', 'info', 2000);
+  const label = mode === 'auto' ? 'Tự động' : mode === 'high' ? 'Đẹp' : 'Siêu nhẹ';
+  store.toast(`Chế độ đồ họa: ${label}`, 'info', 1800);
+}
+
+function handleToggleUltra(): void {
+  handleSetGraphicsMode(store.state.ultraLight ? 'high' : 'ultra');
 }
 
 function handleQuickMute(): void {
@@ -266,18 +277,6 @@ function handleQuickMute(): void {
     bgmVolume: store.state.bgmVolume,
   });
   store.toast(next.sfxEnabled || next.bgmEnabled ? 'Đã bật lại âm thanh' : 'Đã tắt âm thanh', 'info', 1600);
-}
-
-function handleCameraPreset(preset: CameraPreset): void {
-  store.state.cameraPreset = preset;
-  boardScene.setCameraPreset(preset);
-  store.emit('hud');
-}
-
-function handleResetCamera(): void {
-  store.state.cameraPreset = 'overview';
-  boardScene.resetCamera();
-  store.emit('hud');
 }
 
 const net = new NetClient({
@@ -296,23 +295,25 @@ const net = new NetClient({
 const homeLobby = new HomeLobbyView(uiRoot, {
   net,
   sound,
-  onToggleUltra: handleToggleUltra,
+  onSetGraphicsMode: handleSetGraphicsMode,
   onOpenHelp: () => store.setModal('help'),
+  onOpenWardrobe: () => store.setModal('wardrobe'),
 });
 
 const gameHud = new GameHudView(uiRoot, {
   net,
   sound,
-  onToggleUltra: handleToggleUltra,
-  onCameraPreset: handleCameraPreset,
-  onResetCamera: handleResetCamera,
+  onSetGraphicsMode: handleSetGraphicsMode,
   onOpenTrade: (targetId) => store.setModal('trade', targetId),
   onOpenFair: () => store.setModal('fair'),
   onOpenHelp: () => store.setModal('help'),
   onOpenGameOver: () => store.setModal('gameover'),
 });
 
-const modals = new ModalsView(modalRoot, net);
+const modals = new ModalsView(modalRoot, net, sound, (paused) => {
+  boardScene.setPaused(paused);
+  pixelFx.setPaused(paused);
+});
 
 function renderToasts(): void {
   toastLayer.innerHTML = store.state.toasts
@@ -519,7 +520,6 @@ function onKeyDown(e: KeyboardEvent): void {
   if (key === 'l') { handleToggleUltra(); return; }
   if (key === 'm') { handleQuickMute(); return; }
   if (key === 'f' && store.state.snapshot) { store.setModal(store.state.modal === 'fair' ? null : 'fair'); return; }
-  if (key === 'r') { handleResetCamera(); return; }
 
   const snap = store.state.snapshot;
   const game = snap?.game;
@@ -566,6 +566,7 @@ if (initialRoomId) {
       sessionToken,
       name: store.state.prefName || undefined,
       token: store.state.prefToken,
+      color: store.state.prefColor,
       clientSeedPart: store.state.prefSeed || undefined,
       createIfMissing: false,
     })

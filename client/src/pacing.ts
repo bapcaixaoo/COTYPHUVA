@@ -124,9 +124,6 @@ export class PacingController {
           this.sound.playMatchStart();
           this.boardScene.triggerTurnFocus(cur.id);
           store.showTurnBanner({ name: cur.name, color: cur.color, turnNo: snapshot.game.turnNo }, 750);
-          if (store.state.cameraPreset === 'follow') {
-            this.boardScene.focusPlayerTile(cur.position);
-          }
         }
       }
       return;
@@ -257,6 +254,7 @@ export class PacingController {
     let lastEventType: GameEvent['type'] | null = null;
     const hasCardEvent = events.some((e) => e.type === 'card');
 
+    try {
     for (const ev of events) {
       switch (ev.type) {
         case 'dice': {
@@ -324,6 +322,12 @@ export class PacingController {
                 scale: 1.35,
                 maxDuration: 1.0,
               });
+              this.pixelFx.spawnBeam(
+                { kind: 'cell', cellIndex: ev.from },
+                { kind: 'cell', cellIndex: ev.to },
+                ['#0c4a6e', '#0284c7', '#38bdf8', '#7dd3fc', '#bae6fd', '#ffffff'],
+                1.4,
+              );
               this.sound.playAirport();
             }
 
@@ -370,32 +374,17 @@ export class PacingController {
             pl.position = ev.to;
             this.boardScene.syncState(working, { skipDice: true });
             this.onWorkingState(working);
-            if (store.state.cameraPreset === 'follow') {
-              this.boardScene.focusPlayerTile(ev.to);
-            }
 
-            // Hiệu ứng đáp xuống ô + hiệu ứng riêng cho 4 Bãi Biển & Sân Bay
+            // Hiệu ứng đáp xuống ô + combo Con Sứa & bọt sóng sáng cho 4 Bãi Biển & Sân Bay
             this.pixelFx.spawn('impacts/hit-spark', {
               anchor: { kind: 'cell', cellIndex: ev.to, offsetY: -6 },
-              scale: 1.05,
+              scale: 1.0,
               speed: 1.45,
               maxDuration: 0.55,
               decorative: true,
             });
             if (BEACH_SET.has(ev.to)) {
-              this.pixelFx.spawn('water/splash', {
-                anchor: { kind: 'cell', cellIndex: ev.to, offsetY: -4 },
-                scale: 1.35,
-                speed: 1.25,
-                maxDuration: 1.2,
-              });
-              this.pixelFx.spawn('water/rainbow-bubbles', {
-                anchor: { kind: 'cell', cellIndex: ev.to, offsetY: 4 },
-                scale: 1.15,
-                speed: 1.05,
-                maxDuration: 1.8,
-                decorative: true,
-              });
+              this.pixelFx.spawnBeachJellyfishCombo(ev.to);
             } else if (ev.mode === 'fly') {
               this.pixelFx.spawn('scifi/emp-blast', {
                 anchor: { kind: 'cell', cellIndex: ev.to, offsetY: -6 },
@@ -421,21 +410,34 @@ export class PacingController {
           if (ev.corner === 'startGift') {
             this.sound.playStartGift();
             this.boardScene.emitStartGiftBurst(START_INDEX);
+            this.pixelFx.spawn('pickups/loot-beam', {
+              anchor: { kind: 'cell', cellIndex: START_INDEX, offsetY: -10 },
+              scale: 1.15,
+              speed: 1.25,
+              maxDuration: 1.8,
+              palette: GOLD_PALETTE,
+            });
             this.pixelFx.spawn('pickups/chest-open', {
               anchor: { kind: 'cell', cellIndex: START_INDEX, offsetY: -10 },
-              scale: 1.3,
+              scale: 1.28,
               speed: 1.45,
               maxDuration: 1.6,
             });
-            this.pixelFx.spawn('holy/feather-burst', {
-              anchor: { kind: 'cell', cellIndex: START_INDEX, offsetY: -22 },
-              scale: 1.15,
-              speed: 1.35,
-              maxDuration: 1.4,
+            this.pixelFx.spawn('arcane/star-fall', {
+              anchor: { kind: 'cell', cellIndex: START_INDEX, offsetY: -36 },
+              scale: 0.9,
+              speed: 1.25,
+              maxDuration: 1.5,
+              decorative: true,
+            });
+            this.pixelFx.spawn('ui/confetti', {
+              anchor: { kind: 'cell', cellIndex: START_INDEX, offsetY: -30 },
+              scale: 1.1,
+              maxDuration: 1.8,
               decorative: true,
             });
             store.showCornerBanner(
-              { kind: 'startGift', title: '🎁 QUÀ Ô BẮT ĐẦU!', subtitle: ev.label ?? 'Phần thưởng may mắn!' },
+              { kind: 'startGift', title: '🎁 QUÀ Ô XUẤT PHÁT!', subtitle: ev.label ?? 'Phần thưởng may mắn!' },
               ms(2100, 1200),
             );
             await sleep(ms(1300, 500));
@@ -444,16 +446,15 @@ export class PacingController {
             this.boardScene.emitJailPuff(JAIL_INDEX);
             this.pixelFx.spawn('shadow/dark-explosion', {
               anchor: { kind: 'cell', cellIndex: JAIL_INDEX, offsetY: -12 },
-              scale: 1.05,
-              speed: 1.6,
+              scale: 1.0,
+              speed: 1.55,
               maxDuration: 1.4,
             });
-            this.pixelFx.spawn('ice/snowflake-burst', {
-              anchor: { kind: 'cell', cellIndex: JAIL_INDEX, offsetY: -16 },
-              scale: 1.25,
-              speed: 1.3,
-              maxDuration: 1.2,
-              decorative: true,
+            this.pixelFx.spawn('impacts/ground-slam', {
+              anchor: { kind: 'cell', cellIndex: JAIL_INDEX, offsetY: -4 },
+              scale: 0.65,
+              speed: 1.6,
+              maxDuration: 1.0,
             });
             this.sound.playJail();
             this.fx.triggerScreenShake('heavy');
@@ -465,31 +466,29 @@ export class PacingController {
             await sleep(ms(1250, 480));
           } else if (ev.corner === 'festival') {
             this.boardScene.emitFireworksBurst(FESTIVAL_INDEX);
-            this.pixelFx.spawn('nature/healing-bloom', {
-              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: -8 },
-              scale: 1.35,
-              speed: 1.3,
-              maxDuration: 1.4,
+            this.pixelFx.spawn('explosions/firework-rocket', {
+              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: -30 },
+              scale: 0.9,
+              speed: 1.4,
+              maxDuration: 1.8,
             });
             this.pixelFx.spawn('explosions/firework-burst', {
-              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: -40 },
+              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: -42 },
               scale: 1.15,
               speed: 1.35,
               maxDuration: 1.6,
             });
-            this.pixelFx.spawn('water/rainbow-bubbles', {
-              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: 8 },
-              scale: 1.2,
-              speed: 1.1,
-              maxDuration: 2.1,
+            this.pixelFx.spawn('arcane/star-fall', {
+              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: -24 },
+              scale: 0.9,
+              speed: 1.25,
+              maxDuration: 1.6,
               decorative: true,
             });
-            this.pixelFx.spawn('critters/butterfly', {
-              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: -24 },
-              scale: 1.15,
-              speed: 1.1,
-              maxDuration: 2.4,
-              palette: ['#500724', '#9d174d', '#ec4899', '#f472b6', '#f9a8d4', '#fce7f3', '#ffffff'],
+            this.pixelFx.spawn('holy/sunburst', {
+              anchor: { kind: 'cell', cellIndex: FESTIVAL_INDEX, offsetY: -12 },
+              scale: 1.1,
+              maxDuration: 1.4,
               decorative: true,
             });
             this.sound.playFestival();
@@ -686,10 +685,10 @@ export class PacingController {
                 ms(2100, 1150),
               );
             } else {
-              this.pixelFx.spawn('holy/sunburst', {
-                anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -14 },
+              this.pixelFx.spawn('holy/halo', {
+                anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -18 },
                 scale: 1.25,
-                maxDuration: 1.25,
+                maxDuration: 1.35,
               });
               this.pixelFx.spawnBeam(
                 { kind: 'cell', cellIndex: ev.cell },
@@ -800,6 +799,14 @@ export class PacingController {
         case 'festivalSet': {
           const pr = working.props[ev.cell];
           if (pr) {
+            // Bắn luồng ánh sáng/pháo hoa từ ô góc Lễ Hội (16) tới thẳng căn nhà đích
+            this.pixelFx.spawnBeam(
+              { kind: 'cell', cellIndex: FESTIVAL_INDEX },
+              { kind: 'cell', cellIndex: ev.cell },
+              GOLD_PALETTE,
+              1.55,
+            );
+            await sleep(ms(280, 100));
             pr.festival = true;
             this.boardScene.syncState(working, { skipTokens: true, skipDice: true });
             this.boardScene.emitFireworksBurst(ev.cell);
@@ -808,6 +815,12 @@ export class PacingController {
               scale: 1.15,
               speed: 1.35,
               maxDuration: 1.5,
+            });
+            this.pixelFx.spawn('pickups/power-star', {
+              anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -22 },
+              scale: 1.1,
+              maxDuration: 1.5,
+              decorative: true,
             });
             this.sound.playFestival();
             store.toast(`🎉 Mở Lễ Hội ×2 tiền thuê tại ${BOARD[ev.cell]?.name ?? ''}!`, 'ok', 2200);
@@ -829,15 +842,18 @@ export class PacingController {
             this.boardScene.emitBuyBurst(ev.cell, pl.color);
             this.pixelFx.spawn('impacts/hit-spark', {
               anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -10 },
-              scale: 1.25,
+              scale: 1.2,
               speed: 1.4,
             });
             this.pixelFx.spawn('ui/coin-collect', {
               anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -20 },
-              scale: 1.1,
+              scale: 1.05,
               speed: 1.45,
               maxDuration: 1.1,
             });
+            if (BEACH_SET.has(ev.cell)) {
+              this.pixelFx.spawnBeachJellyfishCombo(ev.cell);
+            }
             store.pushAutoReaction(ev.playerId, 'emote_star', undefined, 1900);
             store.toast(
               `${pl.name} chốt ${BOARD[ev.cell].name}${ev.level > 0 ? ` (+${ev.level} nhà)` : ''}!`,
@@ -859,17 +875,24 @@ export class PacingController {
             this.boardScene.emitBuildBurst(ev.cell, ev.houses === 5);
             this.sound.playBuild(ev.houses);
             if (ev.houses === 5) {
+              this.pixelFx.spawn('pickups/loot-beam', {
+                anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -12 },
+                scale: 1.15,
+                speed: 1.3,
+                maxDuration: 1.8,
+                palette: GOLD_PALETTE,
+              });
               this.pixelFx.spawn('holy/holy-pillar', {
                 anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -10 },
-                scale: 1.25,
-                speed: 1.35,
-                maxDuration: 1.6,
-              });
-              this.pixelFx.spawn('explosions/firework-burst', {
-                anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -50 },
                 scale: 1.15,
                 speed: 1.35,
                 maxDuration: 1.6,
+              });
+              this.pixelFx.spawn('explosions/firework-rocket', {
+                anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -44 },
+                scale: 0.85,
+                speed: 1.4,
+                maxDuration: 1.7,
               });
             } else {
               this.pixelFx.spawn('spawn/summon-rise', {
@@ -878,6 +901,12 @@ export class PacingController {
                 speed: 1.65,
                 maxDuration: 1.15,
                 palette: owner ? buildOwnerPalette(owner.color) : GOLD_PALETTE,
+              });
+              this.pixelFx.spawn('pickups/power-star', {
+                anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -18 },
+                scale: 0.9,
+                maxDuration: 1.1,
+                decorative: true,
               });
             }
             if (pr.owner) {
@@ -951,6 +980,12 @@ export class PacingController {
         case 'freed': {
           const pl = getPlayer(working, ev.playerId);
           this.sound.playFreed();
+          this.pixelFx.spawn('nature/healing-bloom', {
+            anchor: { kind: 'cell', cellIndex: JAIL_INDEX, offsetY: -10 },
+            scale: 1.1,
+            speed: 1.35,
+            maxDuration: 1.25,
+          });
           store.pushAutoReaction(ev.playerId, 'emote_faceHappy', 'Thoát tù!', 1900);
           store.toast(`${pl?.name ?? 'Bạn'} đã được thả khỏi Nhà Tù!`, 'info', 2200);
           break;
@@ -1005,9 +1040,6 @@ export class PacingController {
               { name: nextPl.name, color: nextPl.color, turnNo: ev.turnNo, extraRoll: ev.extraRoll },
               ms(750, 300),
             );
-            if (store.state.cameraPreset === 'follow') {
-              this.boardScene.focusPlayerTile(nextPl.position);
-            }
             await sleep(ms(460, 170));
           }
           break;
@@ -1026,6 +1058,17 @@ export class PacingController {
             anchor: { kind: 'screen', x: window.innerWidth * 0.5, y: window.innerHeight * 0.35 },
             scale: 2.0,
             maxDuration: 2.6,
+          });
+          this.pixelFx.spawn('explosions/firework-rocket', {
+            anchor: { kind: 'screen', x: window.innerWidth * 0.32, y: window.innerHeight * 0.45 },
+            scale: 0.95,
+            maxDuration: 2.2,
+          });
+          this.pixelFx.spawn('arcane/star-fall', {
+            anchor: { kind: 'screen', x: window.innerWidth * 0.68, y: window.innerHeight * 0.35 },
+            scale: 1.0,
+            maxDuration: 2.0,
+            decorative: true,
           });
           if (ev.winner) {
             const wPl = getPlayer(nextGame, ev.winner);
@@ -1047,12 +1090,13 @@ export class PacingController {
       }
       lastEventType = ev.type;
     }
-
-    this.displayedGame = cloneGameLight(nextGame);
-    this.syncBlackoutAmbient(nextGame);
-    store.state.isAnimating = false;
-    store.state.animLabel = '';
-    this.onCommitSnapshot(nextSnapshot);
-    this.onAnimDone(nextGame.seq);
+    } finally {
+      this.displayedGame = cloneGameLight(nextGame);
+      this.syncBlackoutAmbient(nextGame);
+      store.state.isAnimating = false;
+      store.state.animLabel = '';
+      this.onCommitSnapshot(nextSnapshot);
+      this.onAnimDone(nextGame.seq);
+    }
   }
 }

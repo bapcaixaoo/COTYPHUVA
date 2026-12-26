@@ -1,5 +1,5 @@
-// Tiện ích DOM, icon & chân dung linh vật 4 Con Vật
-import type { TokenKey } from '../../../shared/types';
+// Tiện ích DOM, icon & chân dung linh vật 14 Con Vật Tủ Đồ 3D
+import { PET_CATALOG, getPetById, type TokenKey } from '../../../shared/types';
 
 export function esc(raw: string | number | null | undefined): string {
   return String(raw ?? '')
@@ -60,14 +60,16 @@ export function boltSvg(on: boolean): string {
   return `<svg width="18" height="18" viewBox="0 0 24 24" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" style="color:${color};opacity:${op};flex-shrink:0;" aria-hidden="true"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>`;
 }
 
-export const TOKEN_META: Record<TokenKey, { label: string; color: string; bg: string; edge: string }> = {
-  fox: { label: 'Cáo Cam', color: '#f97316', bg: '#ffedd5', edge: '#c2410c' },
-  duck: { label: 'Vịt Vàng', color: '#eab308', bg: '#fef9c3', edge: '#a16207' },
-  panda: { label: 'Gấu Trúc', color: '#10b981', bg: '#d1fae5', edge: '#047857' },
-  penguin: { label: 'Cánh Cụt', color: '#3b82f6', bg: '#dbeafe', edge: '#1d4ed8' },
-};
+export const TOKEN_META: Record<TokenKey, { label: string; color: string; bg: string; edge: string; emoji: string }> =
+  PET_CATALOG.reduce(
+    (acc, p) => {
+      acc[p.id] = { label: p.name, color: p.edge, bg: p.bg, edge: p.edge, emoji: p.emoji };
+      return acc;
+    },
+    {} as Record<TokenKey, { label: string; color: string; bg: string; edge: string; emoji: string }>,
+  );
 
-/** Chân dung SVG đáng yêu cho 4 quân cờ Con Vật (nhẹ, sắc nét ở mọi kích thước) */
+/** Chân dung SVG đáng yêu cho 4 quân cờ kinh điển + huy hiệu emoji sắc nét cho 10 con vật Tủ Đồ 3D mới */
 export function animalAvatarSvg(token: TokenKey, size = 34): string {
   const s = `width="${size}" height="${size}" viewBox="0 0 48 48"`;
   switch (token) {
@@ -122,5 +124,9 @@ export function animalAvatarSvg(token: TokenKey, size = 34): string {
         <ellipse cx="14" cy="31" rx="2.6" ry="1.8" fill="#fda4af" opacity="0.65"/>
         <ellipse cx="34" cy="31" rx="2.6" ry="1.8" fill="#fda4af" opacity="0.65"/>
       </svg>`;
+    default: {
+      const p = getPetById(token);
+      return `<span class="pet-emoji-avatar" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.68)}px;" aria-hidden="true">${p.emoji}</span>`;
+    }
   }
 }

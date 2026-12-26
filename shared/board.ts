@@ -93,7 +93,7 @@ const B = (index: number, name: string): Cell => ({
 });
 
 export const BOARD: Cell[] = [
-  { index: 0, type: 'start', name: 'Bắt Đầu', sub: 'Qua +200K · Đáp Mở Quà', icon: 'chequered_flag' },
+  { index: 0, type: 'start', name: 'Xuất Phát', sub: 'Qua +200K · Đáp Mở Quà', icon: 'chequered_flag' },
   P(1, 'Cần Thơ', 'lime', 80, [8, 35, 90, 210, 320, 480], 50),
   { index: 2, type: 'chance', name: 'Cơ Hội', sub: 'Rút thẻ bất ngờ', icon: 'red_question_mark' },
   P(3, 'Bến Tre', 'lime', 90, [10, 40, 100, 230, 350, 520], 50),

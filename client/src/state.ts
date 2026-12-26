@@ -1,11 +1,17 @@
 import type { BgmStatus } from './bgm';
 import type { ChatMessage, RoomSnapshot, SessionInfo } from '../../shared/protocol';
-import type { DeckKind, TokenKey } from '../../shared/types';
+import {
+  PLAYER_COLOR_CATALOG,
+  TOKENS,
+  resolveAllowedColor,
+  type DeckKind,
+  type TokenKey,
+} from '../../shared/types';
 
 export type DrawerTab = null | 'chat' | 'log' | 'props';
 export type PopoverKind = null | 'audio' | 'settings' | 'fairLobby';
-export type ModalKind = null | 'trade' | 'fair' | 'gameover' | 'help';
-export type CameraPreset = 'overview' | 'follow' | 'top';
+export type ModalKind = null | 'trade' | 'fair' | 'gameover' | 'help' | 'wardrobe';
+export type GraphicsMode = 'auto' | 'high' | 'ultra';
 
 export interface ToastItem {
   id: number;
@@ -76,6 +82,8 @@ export interface AppState {
   unreadChat: number;
   modal: ModalKind;
   tradeTargetId: string | null;
+  graphicsMode: GraphicsMode;
+  autoDegraded: boolean;
   ultraLight: boolean;
   sfxEnabled: boolean;
   sfxVolume: number;
@@ -84,12 +92,12 @@ export interface AppState {
   bgmVolume: number;
   bgmStatus: BgmStatus;
   bgmTrackTitle: string;
-  cameraPreset: CameraPreset;
   cardBanner: CardBanner | null;
   turnBanner: TurnBanner | null;
   cornerBanner: CornerBanner | null;
   copiedLinkAt: number;
   isAnimating: boolean;
+  actionBusy: boolean;
   animLabel: string;
   toasts: ToastItem[];
   speechBubbles: SpeechBubble[];
@@ -97,6 +105,7 @@ export interface AppState {
   prefillRoomId: string;
   prefName: string;
   prefToken: TokenKey;
+  prefColor: string;
   prefSeed: string;
   expandLobby4: boolean;
   gameOverOpenedFor: number | null;
@@ -104,15 +113,17 @@ export interface AppState {
 
 const LS_NAME = 'ctp_name';
 const LS_TOKEN = 'ctp_token';
+const LS_COLOR = 'ctp_color';
 const LS_SEED = 'ctp_seed';
 const LS_ULTRA = 'ctp_ultra_light';
+const LS_GFX = 'ctp_graphics_mode';
 const LS_SFX_ON = 'ctp_sfx_on';
 const LS_SFX_VOL = 'ctp_sfx_vol';
 const LS_VOICE_ON = 'ctp_voice_on';
 const LS_BGM_ON = 'ctp_bgm_on';
 const LS_BGM_VOL = 'ctp_bgm_vol';
 
-const VALID_TOKENS: TokenKey[] = ['fox', 'duck', 'panda', 'penguin'];
+const VALID_TOKENS: TokenKey[] = [...TOKENS];
 
 function safeGet(storage: Storage, key: string): string | null {
   try {
@@ -197,6 +208,14 @@ export type UpdateKind =
 type Listener = (kind: UpdateKind) => void;
 
 const savedToken = safeGet(localStorage, LS_TOKEN) as TokenKey | null;
+const savedColor = resolveAllowedColor(safeGet(localStorage, LS_COLOR) ?? undefined);
+const savedGfxRaw = safeGet(localStorage, LS_GFX);
+const initialGraphicsMode: GraphicsMode =
+  savedGfxRaw === 'high' || savedGfxRaw === 'ultra' || savedGfxRaw === 'auto'
+    ? savedGfxRaw
+    : safeGet(localStorage, LS_ULTRA) === '1'
+      ? 'ultra'
+      : 'auto';
 const initialRoom = parseRoomIdFromPath();
 
 const state: AppState = {
@@ -211,7 +230,9 @@ const state: AppState = {
   unreadChat: 0,
   modal: null,
   tradeTargetId: null,
-  ultraLight: safeGet(localStorage, LS_ULTRA) === '1',
+  graphicsMode: initialGraphicsMode,
+  autoDegraded: false,
+  ultraLight: initialGraphicsMode === 'ultra',
   sfxEnabled: parseBoolDefault(safeGet(localStorage, LS_SFX_ON), true),
   sfxVolume: parseVolDefault(safeGet(localStorage, LS_SFX_VOL), 68),
   voiceEnabled: parseBoolDefault(safeGet(localStorage, LS_VOICE_ON), true),
@@ -219,12 +240,12 @@ const state: AppState = {
   bgmVolume: parseVolDefault(safeGet(localStorage, LS_BGM_VOL), 28),
   bgmStatus: 'idle',
   bgmTrackTitle: '',
-  cameraPreset: 'overview',
   cardBanner: null,
   turnBanner: null,
   cornerBanner: null,
   copiedLinkAt: 0,
   isAnimating: false,
+  actionBusy: false,
   animLabel: '',
   toasts: [],
   speechBubbles: [],
@@ -232,6 +253,7 @@ const state: AppState = {
   prefillRoomId: initialRoom ?? '',
   prefName: safeGet(localStorage, LS_NAME) ?? '',
   prefToken: savedToken && VALID_TOKENS.includes(savedToken) ? savedToken : 'fox',
+  prefColor: savedColor ?? PLAYER_COLOR_CATALOG[0].hex,
   prefSeed: safeGet(localStorage, LS_SEED) ?? '',
   expandLobby4: false,
   gameOverOpenedFor: null,
@@ -258,7 +280,7 @@ export const store = {
     for (const fn of listeners) fn(kind);
   },
 
-  savePrefs(patch: { name?: string; token?: TokenKey; seed?: string }): void {
+  savePrefs(patch: { name?: string; token?: TokenKey; color?: string; seed?: string }): void {
     if (patch.name !== undefined) {
       state.prefName = patch.name.slice(0, 20);
       safeSet(localStorage, LS_NAME, state.prefName);
@@ -267,17 +289,42 @@ export const store = {
       state.prefToken = patch.token;
       safeSet(localStorage, LS_TOKEN, patch.token);
     }
+    if (patch.color !== undefined) {
+      const resolved = resolveAllowedColor(patch.color);
+      if (resolved) {
+        state.prefColor = resolved;
+        safeSet(localStorage, LS_COLOR, resolved);
+      }
+    }
     if (patch.seed !== undefined) {
       state.prefSeed = patch.seed.slice(0, 32);
       safeSet(localStorage, LS_SEED, state.prefSeed);
     }
   },
 
-  setUltraLight(on: boolean): void {
-    state.ultraLight = on;
-    safeSet(localStorage, LS_ULTRA, on ? '1' : '0');
-    document.body.classList.toggle('ultra-light', on);
+  setGraphicsMode(mode: GraphicsMode): boolean {
+    state.graphicsMode = mode;
+    if (mode !== 'auto') state.autoDegraded = false;
+    safeSet(localStorage, LS_GFX, mode);
+    const ultra = mode === 'ultra' || (mode === 'auto' && state.autoDegraded);
+    state.ultraLight = ultra;
+    safeSet(localStorage, LS_ULTRA, ultra ? '1' : '0');
+    document.body.classList.toggle('ultra-light', ultra);
     this.emit('prefs');
+    return ultra;
+  },
+
+  triggerAutoDegrade(): boolean {
+    if (state.graphicsMode !== 'auto' || state.autoDegraded) return false;
+    state.autoDegraded = true;
+    state.ultraLight = true;
+    document.body.classList.toggle('ultra-light', true);
+    this.emit('prefs');
+    return true;
+  },
+
+  setUltraLight(on: boolean): void {
+    this.setGraphicsMode(on ? 'ultra' : 'high');
   },
 
   setAudio(patch: {

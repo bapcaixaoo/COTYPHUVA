@@ -44,16 +44,14 @@ import { resolveEmoteUrl } from '../emotes';
 import { animateMoneyCounter } from '../fx';
 import type { NetClient } from '../net';
 import type { SoundManager } from '../sound';
-import { store, type CameraPreset, type DrawerTab } from '../state';
+import { store, type DrawerTab, type GraphicsMode } from '../state';
 import { bindAudioPopoverEvents, renderAudioPopoverHtml } from './audioPopover';
-import { animalAvatarSvg, boltSvg, chatSvg, copyText, esc, formatCountdown, kIcon } from './dom';
+import { animalAvatarSvg, chatSvg, copyText, esc, formatCountdown, kIcon } from './dom';
 
 export interface GameHudDeps {
   net: NetClient;
   sound: SoundManager;
-  onToggleUltra: () => void;
-  onCameraPreset: (preset: CameraPreset) => void;
-  onResetCamera: () => void;
+  onSetGraphicsMode: (mode: GraphicsMode) => void;
   onOpenTrade: (targetId: string | null) => void;
   onOpenFair: () => void;
   onOpenHelp: () => void;
@@ -90,12 +88,12 @@ export class GameHudView {
     const timerPaused = store.state.isAnimating || game.animLockUntil !== null;
 
     this.root.innerHTML = `
-      ${this.renderTopCenterBar(snap, game, cur, timerPaused)}
-      ${this.renderTopRightUtils(snap, me)}
-      ${this.renderPlayersFloat(game, me, timerPaused)}
+      ${this.renderTopCenterBar(game, cur, timerPaused)}
+      ${this.renderLeftRail(snap, me)}
+      ${this.renderRightRail(isSpec)}
+      ${this.renderPlayersCorners(game, me, timerPaused)}
       ${this.renderDeedInspector(game, me)}
       ${this.renderRightDrawer(snap, game, me, isSpec)}
-      ${this.renderBottomRightControls(isSpec)}
       ${this.emoteOpen && !isSpec ? this.renderEmotePopover() : ''}
       ${this.renderTurnBanner()}
       ${this.renderCornerBanner()}
@@ -119,6 +117,11 @@ export class GameHudView {
         inp.setSelectionRange(inp.value.length, inp.value.length);
       }
     }
+  }
+
+  /** Cập nhật nhanh chỉ số tiền đang chạy mà không re-render toàn bộ HUD */
+  updateMoneyOnly(game: GameState): void {
+    this.animateChangedMoney(game);
   }
 
   private animateChangedMoney(game: GameState): void {
@@ -169,148 +172,167 @@ export class GameHudView {
     if (tradeEl && game.trade) tradeEl.textContent = formatCountdown(game.trade.expiresAt, now);
   }
 
-  private renderTopCenterBar(snap: RoomSnapshot, game: GameState, cur: PlayerState, paused: boolean): string {
+  private renderTopCenterBar(game: GameState, cur: PlayerState, paused: boolean): string {
     const turnClock = paused ? '⏸' : game.turnDeadline ? formatCountdown(game.turnDeadline) : '∞';
     const matchClock = game.endsAt ? formatCountdown(game.endsAt) : '';
-    const copied = store.state.copiedLinkAt > 0;
     return `
       <div class="hud-top-center">
         <div class="float-pill">
           <span class="status-dot" style="background:${esc(cur.color)};"></span>
           <span>Lượt ${game.turnNo} · <strong style="color:${esc(cur.color)}">${esc(cur.name)}</strong></span>
-          <span class="badge ${paused ? 'badge-gold' : 'badge-warn'} mono" data-timer="turn">${turnClock}</span>
+        </div>
+        <div class="float-pill timer-pill ${paused ? 'paused' : ''}">
+          <span class="mono" data-timer="turn">${turnClock}</span>
           ${matchClock ? `<span class="badge badge-gold mono" data-timer="match">${matchClock}</span>` : ''}
         </div>
-        <button class="btn btn-xs ${copied ? 'btn-copied' : 'btn-soft'}" data-act="copy-room" title="Chép link mời bạn">
-          ${copied ? '✓ Đã chép' : `<span class="mono">${esc(snap.roomId)}</span> ${kIcon('share2', { dark: true, cls: 'k-ico-sm' })}`}
-        </button>
       </div>
     `;
   }
 
-  private renderTopRightUtils(snap: RoomSnapshot, me: PlayerState | null): string {
+  private renderLeftRail(snap: RoomSnapshot, me: PlayerState | null): string {
     const s = store.state;
-    const anyAudioOn = s.bgmEnabled || s.sfxEnabled;
-    return `
-      <div class="top-utils">
-        <div class="camera-seg">
-          <button class="${s.cameraPreset === 'overview' ? 'active' : ''}" data-cam="overview" title="Toàn cảnh bàn cờ">Toàn cảnh</button>
-          <button class="${s.cameraPreset === 'follow' ? 'active' : ''}" data-cam="follow" title="Bám theo lượt chơi">Theo lượt</button>
-          <button data-act="cam-reset" title="Đặt lại góc nhìn [R]">↺</button>
-        </div>
-        <button class="btn-icon ${s.openPopover === 'audio' ? 'active' : ''}" data-act="pop-audio" title="Âm thanh [M]">
-          ${kIcon(anyAudioOn ? 'audioOn' : 'audioOff', { dark: true })}
-        </button>
-        <button class="btn-icon ${s.ultraLight ? 'ultra-on' : ''}" data-act="ultra" title="Chế độ Siêu nhẹ [L]">
-          ${boltSvg(s.ultraLight)}
-        </button>
-        <button class="btn-icon" data-act="fair" title="Minh bạch [F]">
-          ${kIcon('shield', { dark: true })}
-        </button>
-        <button class="btn-icon" data-act="help" title="Cách chơi & phím tắt">
-          ${kIcon('question', { dark: true })}
-        </button>
-        ${
-          snap.status === 'finished'
-            ? `<button class="btn btn-sm btn-primary" data-act="open-gameover">${kIcon('trophy', { dark: true, cls: 'k-ico-sm' })} Vinh danh</button>`
-            : me && !me.bankrupt
-              ? `<button class="btn-icon" data-act="resign" title="Xin thua">${kIcon('flag_square', { dark: true })}</button>`
-              : ''
-        }
-        <button class="btn-icon" data-act="leave" title="Rời bàn">${kIcon('exit', { dark: true })}</button>
-      </div>
-      ${s.openPopover === 'audio' ? renderAudioPopoverHtml() : ''}
-    `;
-  }
-
-  private renderPlayersFloat(game: GameState, me: PlayerState | null, timerPaused: boolean): string {
-    const bubbles = store.state.speechBubbles;
-    return `
-      <div class="hud-players">
-        ${game.players
-          .map((p, idx) => {
-            const isTurn = idx === game.current && game.phase !== 'gameOver';
-            const prog = winProgress(game, p.id);
-            const bubble = bubbles.find((bb) => bb.playerId === p.id);
-            const canTradeWith =
-              me &&
-              !me.bankrupt &&
-              p.id !== me.id &&
-              !p.bankrupt &&
-              !game.trade &&
-              game.phase !== 'auction' &&
-              game.phase !== 'gameOver';
-
-            return `
-              <div class="player-island ${isTurn ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''}" data-player-card="${esc(p.id)}" style="--pcolor:${esc(p.color)};">
-                <div class="pi-avatar">${animalAvatarSvg(p.token, 26)}</div>
-                <div class="grow" style="min-width:0;">
-                  <div class="row-between" style="gap:4px;">
-                    <strong class="ellipsis" style="font-size:12.5px;">${esc(p.name)}</strong>
-                    ${canTradeWith ? `<button class="btn btn-xs btn-soft" style="padding:2px 6px;" data-trade-to="${esc(p.id)}" title="Đổi đất">🤝</button>` : ''}
-                  </div>
-                  <div class="pi-money ${p.money < 150 ? 'low' : ''}" data-money-for="${esc(p.id)}">${formatMoney(p.money)}</div>
-                  <div class="pi-progress" title="Tiến độ 3 điều kiện thắng">
-                    <span>🎨 ${prog.monopolies}/${WIN_MONOPOLIES}</span>
-                    <span>🏨 ${prog.hotels}/${WIN_HOTELS}</span>
-                    <span>🏖️ ${prog.beaches}/${WIN_BEACHES}</span>
-                  </div>
-                  ${
-                    p.inJail || p.jailCards.length || p.rentFreeCards > 0 || !p.connected || p.bankrupt
-                      ? `<div class="row wrap" style="gap:3px;margin-top:3px;">
-                          ${p.inJail ? `<span class="badge badge-err">Tù ${p.jailTurns}/3</span>` : ''}
-                          ${p.jailCards.length ? `<span class="badge badge-gold">🗝 ${p.jailCards.length}</span>` : ''}
-                          ${p.rentFreeCards > 0 ? `<span class="badge badge-ok">🛡 ${p.rentFreeCards}</span>` : ''}
-                          ${!p.connected ? `<span class="badge badge-err">Offline</span>` : ''}
-                          ${p.bankrupt ? `<span class="badge badge-err">Phá sản</span>` : ''}
-                        </div>`
-                      : ''
-                  }
-                </div>
-                ${
-                  isTurn
-                    ? `<div class="turn-timer-track"><div class="turn-timer-fill ${timerPaused ? 'paused' : ''}" data-timer-bar style="width:100%;"></div></div>`
-                    : ''
-                }
-                ${
-                  bubble
-                    ? `<div class="speech-bubble-hud">
-                        ${bubble.emote ? `<img class="emote-ico" src="${esc(resolveEmoteUrl(bubble.emote))}" alt="" />` : ''}
-                        ${bubble.text ? `<span>${esc(bubble.text)}</span>` : ''}
-                      </div>`
-                    : ''
-                }
+    const copied = s.copiedLinkAt > 0;
+    const settingsPop =
+      s.openPopover === 'settings'
+        ? `<div class="popover left-rail-pop" data-popover-box="settings">
+            <div class="popover-head">
+              <strong>Cài đặt & Đồ họa</strong>
+              <button class="btn-icon-sm" data-pop-close>${kIcon('cross', { dark: true, cls: 'k-ico-sm' })}</button>
+            </div>
+            <div class="col" style="gap:6px;">
+              <span class="muted" style="font-size:11.5px;font-weight:800;">Chế độ Đồ họa</span>
+              <div class="graphics-seg">
+                <button type="button" class="${s.graphicsMode === 'auto' ? 'active' : ''}" data-gfx-mode="auto">Tự động</button>
+                <button type="button" class="${s.graphicsMode === 'high' ? 'active' : ''}" data-gfx-mode="high">Đẹp</button>
+                <button type="button" class="${s.graphicsMode === 'ultra' ? 'active' : ''}" data-gfx-mode="ultra">Siêu nhẹ</button>
               </div>
-            `;
-          })
-          .join('')}
+              ${s.autoDegraded && s.graphicsMode === 'auto' ? '<span class="muted" style="font-size:11px;">⚡ Đã tự tối ưu cho mượt hơn</span>' : ''}
+            </div>
+            <div class="popover-divider"></div>
+            <button type="button" class="btn btn-sm ${copied ? 'btn-copied' : 'btn-soft'}" data-act="copy-room">
+              ${copied ? '✓ Đã chép link!' : `${kIcon('share2', { dark: true, cls: 'k-ico-sm' })} Copy link (${esc(snap.roomId)})`}
+            </button>
+            <div class="row" style="gap:6px;">
+              <button type="button" class="btn btn-sm btn-soft grow" data-act="fair">${kIcon('shield', { dark: true, cls: 'k-ico-sm' })} Fair [F]</button>
+              <button type="button" class="btn btn-sm btn-soft grow" data-act="help">${kIcon('question', { dark: true, cls: 'k-ico-sm' })} Luật chơi</button>
+            </div>
+            ${
+              snap.status === 'finished'
+                ? `<button type="button" class="btn btn-sm btn-primary" data-act="open-gameover">${kIcon('trophy', { dark: true, cls: 'k-ico-sm' })} Bảng Vinh Danh</button>`
+                : me && !me.bankrupt
+                  ? `<button type="button" class="btn btn-sm btn-danger" data-act="resign">${kIcon('flag_square', { dark: true, cls: 'k-ico-sm' })} Xin thua</button>`
+                  : ''
+            }
+          </div>`
+        : '';
+
+    return `
+      <div class="hud-rail-left">
+        <button class="btn-icon rail-btn ${s.sfxEnabled ? '' : 'muted-off'}" data-act="toggle-sfx" title="Bật/tắt nhanh SFX [M]">
+          ${kIcon(s.sfxEnabled ? 'audioOn' : 'audioOff', { dark: true })}
+        </button>
+        <button class="btn-icon rail-btn ${s.openPopover === 'audio' ? 'active' : ''}" data-act="pop-audio" title="Nhạc nền BGM Shuffle & Âm lượng">
+          ${kIcon(s.bgmEnabled ? 'musicOn' : 'musicOff', { dark: true })}
+        </button>
+        <button class="btn-icon rail-btn ${s.openPopover === 'settings' ? 'active' : ''}" data-act="pop-settings" title="Cài đặt / Đồ họa / Luật">
+          ${kIcon('gear', { dark: true })}
+        </button>
+        <button class="btn-icon rail-btn" data-act="leave" title="Rời phòng">
+          ${kIcon('exit', { dark: true })}
+        </button>
       </div>
+      ${s.openPopover === 'audio' ? `<div class="left-rail-audio-wrap">${renderAudioPopoverHtml()}</div>` : ''}
+      ${settingsPop}
     `;
   }
 
-  private renderBottomRightControls(isSpec: boolean): string {
+  private renderRightRail(isSpec: boolean): string {
     const s = store.state;
+    const chatActive = s.drawerTab === 'chat' || s.drawerTab === 'log';
     return `
-      <div class="hud-bottom-right">
+      <div class="hud-rail-right">
         ${
           !isSpec
-            ? `<button class="btn-icon ${this.emoteOpen ? 'active' : ''}" data-act="toggle-emote" title="Thả biểu cảm">
+            ? `<button class="btn-icon rail-btn ${this.emoteOpen ? 'active' : ''}" data-act="toggle-emote" title="Thả biểu cảm nhanh">
                 <img class="emote-ico-sm" src="${esc(resolveEmoteUrl('emote_laugh'))}" alt="" />
               </button>`
             : ''
         }
-        <button class="btn-icon ${s.drawerTab === 'props' ? 'active' : ''}" data-drawer="props" title="Sổ hồng tài sản">
+        <button class="btn-icon rail-btn ${s.drawerTab === 'props' ? 'active' : ''}" data-drawer="props" title="Sổ hồng tài sản">
           ${kIcon('structure_house', { dark: true })}
         </button>
-        <button class="btn-icon ${s.drawerTab === 'log' ? 'active' : ''}" data-drawer="log" title="Nhật ký trận">
-          ${kIcon('card_flip', { dark: true })}
-        </button>
-        <button class="btn-icon ${s.drawerTab === 'chat' ? 'active' : ''}" data-drawer="chat" title="Chat">
+        <button class="btn-icon rail-btn ${chatActive ? 'active' : ''}" data-drawer="chat" title="Chat & Nhật ký">
           ${chatSvg()}
           ${s.unreadChat > 0 ? `<span class="notif-dot">${s.unreadChat}</span>` : ''}
         </button>
       </div>
     `;
+  }
+
+  private renderPlayersCorners(game: GameState, me: PlayerState | null, timerPaused: boolean): string {
+    const bubbles = store.state.speechBubbles;
+    const cornerClasses = ['corner-tl', 'corner-tr', 'corner-bl', 'corner-br'];
+    return game.players
+      .map((p, idx) => {
+        const isTurn = idx === game.current && game.phase !== 'gameOver';
+        const prog = winProgress(game, p.id);
+        const bubble = bubbles.find((bb) => bb.playerId === p.id);
+        const cornerCls = cornerClasses[idx] ?? 'corner-tl';
+        const canTradeWith =
+          me &&
+          !me.bankrupt &&
+          p.id !== me.id &&
+          !p.bankrupt &&
+          !game.trade &&
+          game.phase !== 'auction' &&
+          game.phase !== 'gameOver';
+
+        return `
+          <div class="player-island player-corner ${cornerCls} ${isTurn ? 'active-turn' : ''} ${p.bankrupt ? 'bankrupt' : ''}" data-player-card="${esc(p.id)}" style="--pcolor:${esc(p.color)};">
+            <div class="pi-avatar" style="border-color:${esc(p.color)};">${animalAvatarSvg(p.token, 28)}</div>
+            <div class="grow" style="min-width:0;">
+              <div class="row-between" style="gap:4px;">
+                <span class="row" style="gap:5px;min-width:0;">
+                  <span class="status-dot" style="background:${esc(p.color)};width:10px;height:10px;"></span>
+                  <strong class="ellipsis" style="font-size:13.5px;font-weight:900;">${esc(p.name)}</strong>
+                </span>
+                ${canTradeWith ? `<button class="btn btn-xs btn-soft" style="padding:2px 6px;" data-trade-to="${esc(p.id)}" title="Đổi đất">🤝</button>` : ''}
+              </div>
+              <div class="pi-money ${p.money < 150 ? 'low' : ''}" data-money-for="${esc(p.id)}">${formatMoney(p.money)}</div>
+              <div class="pi-progress" title="Tiến độ 3 điều kiện thắng">
+                <span>🎨 ${prog.monopolies}/${WIN_MONOPOLIES}</span>
+                <span>🏨 ${prog.hotels}/${WIN_HOTELS}</span>
+                <span>🏖️ ${prog.beaches}/${WIN_BEACHES}</span>
+              </div>
+              ${
+                p.inJail || p.jailCards.length || p.rentFreeCards > 0 || !p.connected || p.bankrupt
+                  ? `<div class="row wrap" style="gap:3px;margin-top:3px;">
+                      ${p.inJail ? `<span class="badge badge-err">Tù ${p.jailTurns}/3</span>` : ''}
+                      ${p.jailCards.length ? `<span class="badge badge-gold">🗝 ${p.jailCards.length}</span>` : ''}
+                      ${p.rentFreeCards > 0 ? `<span class="badge badge-ok">🛡 ${p.rentFreeCards}</span>` : ''}
+                      ${!p.connected ? `<span class="badge badge-err">Offline</span>` : ''}
+                      ${p.bankrupt ? `<span class="badge badge-err">Phá sản</span>` : ''}
+                    </div>`
+                  : ''
+              }
+            </div>
+            ${
+              isTurn
+                ? `<div class="turn-timer-track"><div class="turn-timer-fill ${timerPaused ? 'paused' : ''}" data-timer-bar style="width:100%;"></div></div>`
+                : ''
+            }
+            ${
+              bubble
+                ? `<div class="speech-bubble-hud ${idx === 1 || idx === 3 ? 'flip-left' : ''}">
+                    ${bubble.emote ? `<img class="emote-ico" src="${esc(resolveEmoteUrl(bubble.emote))}" alt="" />` : ''}
+                    ${bubble.text ? `<span>${esc(bubble.text)}</span>` : ''}
+                  </div>`
+                : ''
+            }
+          </div>
+        `;
+      })
+      .join('');
   }
 
   private renderEmotePopover(): string {
@@ -979,11 +1001,38 @@ export class GameHudView {
       });
     });
 
-    q('[data-act="ultra"]')?.addEventListener('click', () => this.deps.onToggleUltra());
+    q('[data-act="toggle-sfx"]')?.addEventListener('click', () => {
+      this.deps.sound.unlock();
+      const on = !store.state.sfxEnabled;
+      store.setAudio({ sfxEnabled: on });
+      this.deps.sound.applyPrefs({
+        sfxEnabled: store.state.sfxEnabled,
+        sfxVolume: store.state.sfxVolume,
+        voiceEnabled: store.state.voiceEnabled,
+        bgmEnabled: store.state.bgmEnabled,
+        bgmVolume: store.state.bgmVolume,
+      });
+      if (on) this.deps.sound.play('ui_switch');
+      store.toast(on ? 'Đã bật SFX' : 'Đã tắt SFX', 'info', 1400);
+      this.render(snap);
+    });
+    q('[data-act="pop-settings"]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.togglePopover('settings');
+    });
+    q('[data-pop-close]')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      store.closePopover();
+    });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-gfx-mode]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.deps.onSetGraphicsMode(btn.dataset.gfxMode as GraphicsMode);
+      });
+    });
     q('[data-act="fair"]')?.addEventListener('click', () => this.deps.onOpenFair());
     q('[data-act="help"]')?.addEventListener('click', () => this.deps.onOpenHelp());
     q('[data-act="open-gameover"]')?.addEventListener('click', () => this.deps.onOpenGameOver());
-    q('[data-act="cam-reset"]')?.addEventListener('click', () => this.deps.onResetCamera());
     q('[data-act="toggle-emote"]')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.emoteOpen = !this.emoteOpen;
@@ -1015,9 +1064,6 @@ export class GameHudView {
       }
     });
 
-    this.root.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
-      btn.addEventListener('click', () => this.deps.onCameraPreset(btn.dataset.cam as CameraPreset));
-    });
     this.root.querySelectorAll<HTMLButtonElement>('[data-drawer]').forEach((btn) => {
       btn.addEventListener('click', () => store.setDrawerTab(btn.dataset.drawer as DrawerTab));
     });
@@ -1044,7 +1090,9 @@ export class GameHudView {
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-game-act]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        if (store.state.actionBusy) return;
         this.deps.sound.unlock();
+        btn.disabled = true;
         const type = btn.dataset.gameAct as Action['type'];
         this.sendGameAction({ type } as Action);
       });

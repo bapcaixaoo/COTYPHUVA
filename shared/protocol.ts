@@ -84,6 +84,7 @@ export interface CreateRoomPayload {
   roomId?: string;
   name?: string;
   token?: TokenKey;
+  color?: string;
   clientSeedPart?: string;
   options?: Partial<GameOptions>;
 }
@@ -92,6 +93,7 @@ export interface JoinRoomPayload {
   roomId: string;
   name?: string;
   token?: TokenKey;
+  color?: string;
   sessionToken?: string | null;
   clientSeedPart?: string;
   createIfMissing?: boolean;
@@ -100,6 +102,7 @@ export interface JoinRoomPayload {
 export interface UpdatePlayerPayload {
   name?: string;
   token?: TokenKey;
+  color?: string;
   ready?: boolean;
   clientSeedPart?: string;
 }

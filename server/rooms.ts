@@ -32,6 +32,7 @@ import {
   PLAYER_COLORS,
   TARGET_SELECT_SECONDS,
   TOKENS,
+  resolveAllowedColor,
   type Action,
   type GameEvent,
   type GameOptions,
@@ -212,21 +213,23 @@ export class RoomManager {
     return room;
   }
 
-  private firstFreeColor(room: RoomInternal): string {
-    const used = new Set(room.seats.map((s) => s.color));
-    return PLAYER_COLORS.find((c) => !used.has(c)) ?? PLAYER_COLORS[room.seats.length % PLAYER_COLORS.length];
+  private firstFreeColor(room: RoomInternal, preferred?: string): string {
+    const used = new Set(room.seats.map((s) => s.color.toLowerCase()));
+    const resolved = resolveAllowedColor(preferred);
+    if (resolved && !used.has(resolved.toLowerCase())) return resolved;
+    return PLAYER_COLORS.find((c) => !used.has(c.toLowerCase())) ?? PLAYER_COLORS[room.seats.length % PLAYER_COLORS.length];
   }
 
   private firstFreeToken(room: RoomInternal, preferred?: TokenKey): TokenKey {
+    if (preferred && isTokenKey(preferred)) return preferred;
     const used = new Set(room.seats.map((s) => s.token));
-    if (preferred && !used.has(preferred)) return preferred;
     return TOKENS.find((t) => !used.has(t)) ?? TOKENS[room.seats.length % TOKENS.length];
   }
 
   private addHumanSeat(
     room: RoomInternal,
     socketId: string,
-    opts: { name?: string; token?: TokenKey; clientSeedPart?: string },
+    opts: { name?: string; token?: TokenKey; color?: string; clientSeedPart?: string },
   ): SeatInternal {
     const id = 'p_' + crypto.randomBytes(4).toString('hex');
     const isHost = room.hostId === null;
@@ -234,7 +237,7 @@ export class RoomManager {
     const seat: SeatInternal = {
       id,
       name: sanitizeName(opts.name, `Người chơi ${room.seats.length + 1}`),
-      color: this.firstFreeColor(room),
+      color: this.firstFreeColor(room, opts.color),
       token: this.firstFreeToken(room, opts.token),
       ready: false,
       connected: true,
@@ -324,6 +327,7 @@ export class RoomManager {
     const host = this.addHumanSeat(room, socketId, {
       name: payload.name,
       token: isTokenKey(payload.token) ? payload.token : undefined,
+      color: payload.color,
       clientSeedPart: payload.clientSeedPart,
     });
 
@@ -396,6 +400,7 @@ export class RoomManager {
       const seat = this.addHumanSeat(room, socketId, {
         name: payload.name,
         token: isTokenKey(payload.token) ? payload.token : undefined,
+        color: payload.color,
         clientSeedPart: payload.clientSeedPart,
       });
       const snapshot = this.snapshotOf(room);
@@ -522,9 +527,14 @@ export class RoomManager {
     if (payload.name !== undefined) seat.name = sanitizeName(payload.name, seat.name);
     if (payload.token !== undefined) {
       if (!isTokenKey(payload.token)) return { ok: false, error: 'Thú cưng không hợp lệ' };
-      const taken = room.seats.some((s) => s.id !== seat.id && s.token === payload.token);
-      if (taken) return { ok: false, error: 'Thú cưng này đã có người chọn' };
       seat.token = payload.token;
+    }
+    if (payload.color !== undefined) {
+      const resolved = resolveAllowedColor(payload.color);
+      if (!resolved) return { ok: false, error: 'Màu đại diện không hợp lệ' };
+      const taken = room.seats.some((s) => s.id !== seat.id && s.color.toLowerCase() === resolved.toLowerCase());
+      if (taken) return { ok: false, error: 'Màu này đã có người chọn' };
+      seat.color = resolved;
     }
     if (typeof payload.ready === 'boolean') seat.ready = payload.ready;
     if (payload.clientSeedPart !== undefined) seat.clientSeedPart = sanitizeSeedPart(payload.clientSeedPart);
