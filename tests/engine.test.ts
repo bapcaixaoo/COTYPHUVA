@@ -424,4 +424,30 @@ describe('engine 32-tile Vietnam', () => {
     expect(g6.state.props[5]!.owner).toBeNull();
     expect(a6.money).toBe(2060);
   });
+
+  it('thẻ Miễn Thuê & Thuế (rentFreeCards) tự động miễn phí khi đáp vào ô Thuế (14, 30)', () => {
+    const g = mkGame(2);
+    g.state.current = 0;
+    const pl = g.state.players[0];
+    pl.position = 11;
+    pl.rentFreeCards = 1;
+    const beforeMoney = pl.money;
+
+    // Đổ 1 + 2 = 3 => đáp vào ô 14 (Thuế Phí 150K)
+    const r1 = applyAction(g.state, pl.id, { type: 'roll' }, fixedRng([[0, 1]]));
+    expect(r1.ok).toBe(true);
+    expect(pl.position).toBe(14);
+    expect(pl.money).toBe(beforeMoney);
+    expect(pl.rentFreeCards).toBe(0);
+    expect(r1.events.some((e) => e.type === 'rentFreeUsed' && e.cell === 14 && e.saved === 150)).toBe(true);
+
+    // Lần sau hết thẻ -> bị thu thuế bình thường (ô 30 Thuế VIP 200K)
+    g.state.current = 0;
+    g.state.phase = 'preRoll';
+    pl.position = 27;
+    const r2 = applyAction(g.state, pl.id, { type: 'roll' }, fixedRng([[0, 1]]));
+    expect(r2.ok).toBe(true);
+    expect(pl.position).toBe(30);
+    expect(pl.money).toBe(beforeMoney - 200);
+  });
 });

@@ -397,40 +397,41 @@ export class BoardScene {
       powerPreference: 'low-power',
     });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(initialUltraLight ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(initialUltraLight ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.shadowMap.enabled = !initialUltraLight;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = !initialUltraLight;
-    this.maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4);
+    this.maxAniso = this.renderer.capabilities.getMaxAnisotropy() || 8;
     container.appendChild(this.renderer.domElement);
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
-    // Ánh sáng nhiệt đới tươi sáng sạch sẽ
-    const hemi = new THREE.HemisphereLight('#fffdf8', '#67e8f9', 1.45);
+    // Ánh sáng studio 3 điểm cân bằng, trong trẻo (không cháy sáng, tạo khối 3D rõ nét)
+    const hemi = new THREE.HemisphereLight('#ffffff', '#38bdf8', 0.92);
     this.scene.add(hemi);
 
-    this.dirLight = new THREE.DirectionalLight('#fff5db', 1.35);
-    this.dirLight.position.set(10, 22, 12);
+    this.dirLight = new THREE.DirectionalLight('#fff8eb', 1.55);
+    this.dirLight.position.set(12, 24, 14);
     this.dirLight.castShadow = !initialUltraLight;
-    this.dirLight.shadow.mapSize.set(512, 512);
+    this.dirLight.shadow.mapSize.set(2048, 2048);
     this.dirLight.shadow.camera.near = 6;
-    this.dirLight.shadow.camera.far = 52;
-    const d = 12.2;
+    this.dirLight.shadow.camera.far = 58;
+    const d = 12.6;
     this.dirLight.shadow.camera.left = -d;
     this.dirLight.shadow.camera.right = d;
     this.dirLight.shadow.camera.top = d;
     this.dirLight.shadow.camera.bottom = -d;
-    this.dirLight.shadow.bias = -0.0008;
+    this.dirLight.shadow.bias = -0.0004;
+    this.dirLight.shadow.normalBias = 0.02;
     this.scene.add(this.dirLight);
 
-    const fillLight = new THREE.DirectionalLight('#bae6fd', 0.5);
-    fillLight.position.set(-12, 10, -10);
+    const fillLight = new THREE.DirectionalLight('#7dd3fc', 0.35);
+    fillLight.position.set(-14, 9, -12);
     this.scene.add(fillLight);
 
     // Shared geometries & materials
@@ -768,29 +769,79 @@ export class BoardScene {
     this.seaFoamMesh.position.y = -0.58;
     this.outerWorldGroup.add(this.seaFoamMesh);
 
-    // 4 đảo pastel xanh phẳng gọn ở 4 góc nền làm bệ sạch cho HUD (không che bàn cờ)
-    const sandMat = new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.92 });
-    const grassMat = new THREE.MeshStandardMaterial({ color: '#86efac', roughness: 0.88 });
-    const cornerIslandGeo = new THREE.CylinderGeometry(3.8, 4.3, 0.14, 16);
-    const cornerTurfGeo = new THREE.CylinderGeometry(3.3, 3.6, 0.1, 16);
-    const cornerCoords: [number, number][] = [
-      [-16.4, -8.9],
-      [16.4, -8.9],
-      [-16.4, 8.9],
-      [16.4, 8.9],
+    // 4 lá sen khổng lồ có gân lá & khuyết tự nhiên ở 4 góc nền + hoa sen 3D hồng-trắng (thay 4 khối trụ phẳng)
+    const lotusPadTex = this.textures.createLotusPadTexture();
+    const padGeo = new THREE.PlaneGeometry(1, 1);
+    padGeo.rotateX(-Math.PI / 2);
+    const padMat = new THREE.MeshStandardMaterial({
+      map: lotusPadTex,
+      transparent: true,
+      alphaTest: 0.08,
+      roughness: 0.62,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    const cornerPads: Array<[number, number, number, number]> = [
+      [-15.8, -8.5, 9.6, 0.35],
+      [15.8, -8.5, 9.6, 2.7],
+      [-15.8, 8.6, 9.4, -0.55],
+      [15.8, 8.6, 9.4, 3.65],
+      [-11.8, -4.6, 3.1, 1.4],
+      [11.8, -4.6, 3.0, 2.2],
+      [-11.6, 4.9, 3.1, -1.1],
+      [11.6, 4.9, 3.0, 0.6],
     ];
-    for (const [cx, cz] of cornerCoords) {
-      const sand = new THREE.Mesh(cornerIslandGeo, sandMat);
-      sand.position.set(cx, -0.56, cz);
-      sand.scale.set(1.35, 1, 0.9);
-      const turf = new THREE.Mesh(cornerTurfGeo, grassMat);
-      turf.position.set(cx, -0.49, cz);
-      turf.scale.set(1.3, 1, 0.86);
-      this.outerWorldGroup.add(sand, turf);
+    for (const [px, pz, sz, rot] of cornerPads) {
+      const pad = new THREE.Mesh(padGeo, padMat);
+      pad.position.set(px, -0.56, pz);
+      pad.rotation.y = rot;
+      pad.scale.set(sz, 1, sz * 0.86);
+      this.outerWorldGroup.add(pad);
     }
 
-    this.sharedGeos.push(oceanGeo, foamGeo, cornerIslandGeo, cornerTurfGeo);
-    this.sharedMats.push(oceanMat, foamMat, sandMat, grassMat);
+    // Các bông hoa sen hồng–trắng 3D xếp lớp quanh 4 góc
+    const petalGeo = new THREE.SphereGeometry(0.28, 8, 6);
+    petalGeo.scale(0.65, 1.25, 0.35);
+    const outerPetalMat = new THREE.MeshStandardMaterial({ color: '#fbcfe8', roughness: 0.48 });
+    const innerPetalMat = new THREE.MeshStandardMaterial({ color: '#f472b6', roughness: 0.45 });
+    const coreGeo = new THREE.SphereGeometry(0.18, 8, 6);
+    const coreMat = new THREE.MeshStandardMaterial({ color: '#fde047', emissive: '#f59e0b', emissiveIntensity: 0.25, roughness: 0.5 });
+
+    const flowerCoords: Array<[number, number, number]> = [
+      [-11.1, -5.2, 1.15],
+      [11.1, -5.3, 1.1],
+      [-11.4, 5.5, 1.2],
+      [11.4, 5.4, 1.18],
+      [-12.9, -2.5, 0.85],
+      [12.9, -2.4, 0.85],
+    ];
+    for (const [fx, fz, sc] of flowerCoords) {
+      const flower = new THREE.Group();
+      flower.position.set(fx, -0.45, fz);
+      flower.scale.setScalar(sc);
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const p = new THREE.Mesh(petalGeo, outerPetalMat);
+        p.position.set(Math.cos(a) * 0.36, 0.02, Math.sin(a) * 0.36);
+        p.rotation.set(Math.sin(a) * 0.95, -a + Math.PI / 2, -Math.cos(a) * 0.95);
+        flower.add(p);
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + 0.25;
+        const p = new THREE.Mesh(petalGeo, innerPetalMat);
+        p.position.set(Math.cos(a) * 0.2, 0.14, Math.sin(a) * 0.2);
+        p.scale.setScalar(0.82);
+        p.rotation.set(Math.sin(a) * 0.55, -a + Math.PI / 2, -Math.cos(a) * 0.55);
+        flower.add(p);
+      }
+      const core = new THREE.Mesh(coreGeo, coreMat);
+      core.position.y = 0.14;
+      flower.add(core);
+      this.outerWorldGroup.add(flower);
+    }
+
+    this.sharedGeos.push(oceanGeo, foamGeo, padGeo, petalGeo, coreGeo);
+    this.sharedMats.push(oceanMat, foamMat, padMat, outerPetalMat, innerPetalMat, coreMat);
   }
 
   private buildCornerLotusPads(): void {
@@ -837,21 +888,58 @@ export class BoardScene {
   }
 
   private buildBoardBase(): void {
-    // 1) Đế bàn cờ trắng kem dày dặn bo góc nổi trên mặt biển xanh ngọc
+    // 1) Đế bàn cờ 2 tầng cao cấp (tầng trên trắng kem, tầng dưới xanh ngọc đậm + chỉ vàng mảnh) nổi trên mặt nước
     const baseShape = createRoundedSlabShape(7.72, 7.72, 0.88);
     const baseGeo = new THREE.ExtrudeGeometry(baseShape, {
-      depth: 0.54,
+      depth: 0.28,
       bevelEnabled: true,
-      bevelThickness: 0.09,
-      bevelSize: 0.09,
+      bevelThickness: 0.06,
+      bevelSize: 0.08,
       bevelSegments: 2,
     });
     baseGeo.rotateX(Math.PI / 2);
-    const baseMat = new THREE.MeshStandardMaterial({ color: '#fff8ec', roughness: 0.62, metalness: 0.02 });
+    const baseMat = new THREE.MeshStandardMaterial({ color: '#fffbf2', roughness: 0.45, metalness: 0.03 });
     const baseMesh = new THREE.Mesh(baseGeo, baseMat);
-    baseMesh.position.y = -0.02;
+    baseMesh.position.y = -0.01;
     baseMesh.receiveShadow = true;
     this.boardRoot.add(baseMesh);
+
+    const skirtShape = createRoundedSlabShape(7.84, 7.84, 0.92);
+    const skirtGeo = new THREE.ExtrudeGeometry(skirtShape, {
+      depth: 0.34,
+      bevelEnabled: true,
+      bevelThickness: 0.05,
+      bevelSize: 0.05,
+      bevelSegments: 2,
+    });
+    skirtGeo.rotateX(Math.PI / 2);
+    const skirtMat = new THREE.MeshStandardMaterial({ color: '#0f766e', roughness: 0.5, metalness: 0.08 });
+    const skirtMesh = new THREE.Mesh(skirtGeo, skirtMat);
+    skirtMesh.position.y = -0.28;
+    this.boardRoot.add(skirtMesh);
+
+    const goldRingShape = createRoundedSlabShape(7.89, 7.89, 0.94);
+    const goldRingGeo = new THREE.ExtrudeGeometry(goldRingShape, { depth: 0.045, bevelEnabled: false });
+    goldRingGeo.rotateX(Math.PI / 2);
+    const goldRingMesh = new THREE.Mesh(goldRingGeo, this.goldTrimMat);
+    goldRingMesh.position.y = -0.25;
+    this.boardRoot.add(goldRingMesh);
+
+    // Bóng đổ mềm dưới chân bàn cờ nổi trên mặt biển
+    const dropShadowGeo = new THREE.PlaneGeometry(17.2, 17.2);
+    dropShadowGeo.rotateX(-Math.PI / 2);
+    const dropShadowMat = new THREE.MeshBasicMaterial({
+      color: '#082f49',
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+    });
+    const dropShadowMesh = new THREE.Mesh(dropShadowGeo, dropShadowMat);
+    dropShadowMesh.position.set(0.32, -0.59, 0.32);
+    this.boardRoot.add(dropShadowMesh);
+
+    this.sharedGeos.push(skirtGeo, goldRingGeo, dropShadowGeo);
+    this.sharedMats.push(skirtMat, dropShadowMat);
 
     // 2) Đường viền tách ô màu nâu gỗ mảnh sắc nét
     const grooveGeo = new THREE.PlaneGeometry(14.84, 14.84);
@@ -2193,7 +2281,7 @@ export class BoardScene {
 
   setUltraLight(on: boolean): void {
     this.ultraLight = on;
-    this.renderer.setPixelRatio(on ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(on ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.textures.setAnisotropy(on ? 2 : this.maxAniso);
     this.renderer.shadowMap.enabled = !on;
     this.renderer.shadowMap.needsUpdate = !on;
@@ -2477,9 +2565,9 @@ export class BoardScene {
         const dtMs = now - this.lastTickFrameMs;
         if (dtMs > 0 && dtMs < 250) {
           const fps = 1000 / dtMs;
-          if (fps < 28) {
+          if (fps < 20) {
             this.slowFpsAccumMs += dtMs;
-            if (this.slowFpsAccumMs >= 3000) {
+            if (this.slowFpsAccumMs >= 5000) {
               this.autoDegradeFired = true;
               this.slowFpsAccumMs = 0;
               this.onAutoDegrade?.();

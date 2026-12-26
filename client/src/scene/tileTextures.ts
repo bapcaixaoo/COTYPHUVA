@@ -162,7 +162,7 @@ export class TextureLibrary {
     return tex;
   }
 
-  /** Huy hiệu nổi cực rõ trên nóc nhà Lễ Hội: ✨ x2 LỄ HỘI ✨ */
+  /** Huy hiệu nổi cực rõ trên nóc nhà Lễ Hội:  x2 LỄ HỘI  */
   createFestivalBadgeTexture(forceRedraw = false): THREE.CanvasTexture {
     const key = 'festival-x2-badge-v2';
     const hit = this.badgeCache.get(key);
@@ -285,52 +285,52 @@ export class TextureLibrary {
     pillBg: string,
     pillBorder: string,
   ): void {
-    drawRoundedRect(ctx, 18, yTop, W - 36, h, 30);
-    ctx.fillStyle = 'rgba(255, 254, 250, 0.99)';
+    drawRoundedRect(ctx, 22, yTop, W - 44, h, 36);
+    ctx.fillStyle = '#ffffff';
     ctx.fill();
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = '#1f1610';
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#1e1610';
     ctx.stroke();
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fontSize = name.length <= 7 ? 96 : name.length <= 9 ? 86 : 76;
+    const fontSize = name.length <= 7 ? 114 : name.length <= 9 ? 102 : 90;
     ctx.font = `900 ${fontSize}px ${FONT_BODY}`;
-    const lines = wrapText(ctx, name, W - 48, 2);
+    const lines = wrapText(ctx, name, W - 56, 2);
     const lineH = fontSize * 1.02;
     const textCenterY = yTop + (price ? h * 0.37 : h * 0.52);
     const startY = lines.length === 1 ? textCenterY : textCenterY - lineH * 0.44;
     lines.forEach((line, idx) => {
       const ly = startY + idx * lineH;
-      ctx.lineWidth = 16;
+      ctx.lineWidth = 18;
       ctx.strokeStyle = '#ffffff';
       ctx.lineJoin = 'round';
       ctx.strokeText(line, W / 2, ly);
-      ctx.fillStyle = '#0b0704';
+      ctx.fillStyle = '#090603';
       ctx.fillText(line, W / 2, ly);
     });
 
     if (price) {
-      const pillW = 372;
-      const pillH = 94;
-      const pillY = yTop + h - pillH - 14;
-      drawRoundedRect(ctx, W / 2 - pillW / 2, pillY, pillW, pillH, 47);
+      const pillW = 446;
+      const pillH = 112;
+      const pillY = yTop + h - pillH - 18;
+      drawRoundedRect(ctx, W / 2 - pillW / 2, pillY, pillW, pillH, 56);
       ctx.fillStyle = pillBg;
       ctx.fill();
-      ctx.lineWidth = 8;
+      ctx.lineWidth = 10;
       ctx.strokeStyle = pillBorder;
       ctx.stroke();
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = 'rgba(0,0,0,0.38)';
-      ctx.font = `900 64px ${FONT_BODY}`;
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+      ctx.font = `900 74px ${FONT_BODY}`;
       ctx.strokeText(formatMoney(price), W / 2, pillY + pillH / 2 + 2);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(formatMoney(price), W / 2, pillY + pillH / 2 + 2);
     }
   }
 
-  /** Vẽ hoặc lấy texture đã cache cho 1 ô (640×800 thường, 640×640 góc — siêu nét ở góc lài 32°) */
-  createTileTexture(cell: Cell, anisotropy = 4, forceRedraw = false): THREE.CanvasTexture {
+  /** Vẽ hoặc lấy texture đã cache cho 1 ô (768×960 thường, 768×768 góc — siêu nét chuẩn in ấn ở góc lài 32°) */
+  createTileTexture(cell: Cell, anisotropy = 8, forceRedraw = false): THREE.CanvasTexture {
     if (!forceRedraw) {
       const cached = this.tileCache.get(cell.index);
       if (cached) {
@@ -340,8 +340,8 @@ export class TextureLibrary {
     }
 
     const isCorner = cell.index % 8 === 0;
-    const W = 640;
-    const H = isCorner ? 640 : 800;
+    const W = 768;
+    const H = isCorner ? 768 : 960;
     const canvas = document.createElement('canvas');
     canvas.width = W;
     canvas.height = H;
@@ -352,12 +352,12 @@ export class TextureLibrary {
     // - Cạnh 9..15 (trên-trái) & 17..23 (trên-phải): flipReadable = true
     const flipReadable = (cell.index >= 9 && cell.index <= 15) || (cell.index >= 17 && cell.index <= 23);
 
-    // Nền kem ấm sắc nét
-    ctx.fillStyle = isCorner ? '#fff7e6' : '#fffdf8';
+    // Nền trắng kem tinh khiết sạch sắc nét
+    ctx.fillStyle = isCorner ? '#fffaf0' : '#ffffff';
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = '#2d2016';
-    ctx.lineWidth = 16;
-    ctx.strokeRect(8, 8, W - 16, H - 16);
+    ctx.strokeStyle = '#1f1610';
+    ctx.lineWidth = 20;
+    ctx.strokeRect(10, 10, W - 20, H - 20);
 
     if (isCorner) {
       const theme: Record<string, { bg: string; accent: string; title: string; sub: string }> = {
@@ -368,10 +368,10 @@ export class TextureLibrary {
       };
       const t = theme[cell.type] ?? theme.start;
       ctx.fillStyle = t.bg;
-      ctx.fillRect(16, 16, W - 32, H - 32);
+      ctx.fillRect(20, 20, W - 40, H - 40);
       ctx.strokeStyle = t.accent;
-      ctx.lineWidth = 22;
-      ctx.strokeRect(32, 32, W - 64, H - 64);
+      ctx.lineWidth = 26;
+      ctx.strokeRect(38, 38, W - 76, H - 76);
 
       // Xoay bù +45° để chữ 4 ô góc nằm ngang 100%, bệ tròn ở giữa dành cho asset 3D đặt ngay tâm ô
       ctx.save();
@@ -381,38 +381,38 @@ export class TextureLibrary {
 
       // Vòng bệ trang trí sáng ở tâm (bỏ icon/song sắt 2D vì asset 3D nằm ngay giữa ô)
       ctx.beginPath();
-      ctx.arc(W / 2, 224, 138, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+      ctx.arc(W / 2, 268, 166, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fill();
+      ctx.lineWidth = 12;
+      ctx.strokeStyle = t.accent;
+      ctx.stroke();
+
+      // Nhãn góc dạng pill đậm tương phản cực cao phía trước chân công trình
+      const pillW = cell.type === 'start' ? 600 : 528;
+      const pillH = 110;
+      drawRoundedRect(ctx, W / 2 - pillW / 2, 506, pillW, pillH, 55);
+      ctx.fillStyle = '#0f172a';
       ctx.fill();
       ctx.lineWidth = 10;
       ctx.strokeStyle = t.accent;
       ctx.stroke();
 
-      // Nhãn góc dạng pill đậm tương phản cực cao phía trước chân công trình
-      const pillW = cell.type === 'start' ? 500 : 440;
-      const pillH = 92;
-      drawRoundedRect(ctx, W / 2 - pillW / 2, 422, pillW, pillH, 46);
-      ctx.fillStyle = '#1e293b';
-      ctx.fill();
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = t.accent;
-      ctx.stroke();
-
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `900 ${cell.type === 'start' ? 72 : 80}px ${FONT_BODY}`;
+      ctx.font = `900 ${cell.type === 'start' ? 86 : 96}px ${FONT_BODY}`;
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(t.title, W / 2, 468);
+      ctx.fillText(t.title, W / 2, 562);
 
-      drawRoundedRect(ctx, 130, 522, W - 260, 62, 31);
+      drawRoundedRect(ctx, 156, 626, W - 312, 74, 37);
       ctx.fillStyle = t.accent;
       ctx.fill();
-      ctx.lineWidth = 6;
+      ctx.lineWidth = 8;
       ctx.strokeStyle = '#ffffff';
       ctx.stroke();
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 38px ${FONT_BODY}`;
-      ctx.fillText(t.sub, W / 2, 554);
+      ctx.font = `900 46px ${FONT_BODY}`;
+      ctx.fillText(t.sub, W / 2, 665);
       ctx.restore();
     } else {
       ctx.save();
@@ -423,48 +423,48 @@ export class TextureLibrary {
       }
 
       if (cell.type === 'property' && cell.group) {
-        const bandH = 92;
-        const bandY = flipReadable ? H - 26 - bandH : 26;
+        const bandH = 110;
+        const bandY = flipReadable ? H - 30 - bandH : 30;
         const bandColor = GROUP_COLORS[cell.group];
 
         // Dải màu nhóm bo góc ở mép trong
-        drawRoundedRect(ctx, 26, bandY, W - 52, bandH, 30);
+        drawRoundedRect(ctx, 30, bandY, W - 60, bandH, 36);
         ctx.fillStyle = bandColor;
         ctx.fill();
-        ctx.lineWidth = 8;
-        ctx.strokeStyle = '#1f1610';
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = '#1e1610';
         ctx.stroke();
 
         // Highlight bóng nhẹ trên dải màu
-        drawRoundedRect(ctx, 38, bandY + 8, W - 76, 22, 11);
-        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        drawRoundedRect(ctx, 44, bandY + 10, W - 88, 26, 13);
+        ctx.fillStyle = 'rgba(255,255,255,0.3)';
         ctx.fill();
 
         // Nhãn vùng miền đậm nét
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = `900 44px ${FONT_BODY}`;
-        ctx.lineWidth = 7;
+        ctx.font = `900 52px ${FONT_BODY}`;
+        ctx.lineWidth = 8;
         ctx.strokeStyle = 'rgba(0,0,0,0.34)';
         ctx.strokeText(cell.sub?.toUpperCase() ?? '', W / 2, bandY + bandH / 2 + 2);
         ctx.fillText(cell.sub?.toUpperCase() ?? '', W / 2, bandY + bandH / 2 + 2);
 
         // Sân trống chính giữa (nơi đặt căn nhà Lv1-Lv5)
-        const lotY = flipReadable ? 310 : 140;
-        ctx.fillStyle = 'rgba(244, 236, 220, 0.62)';
-        drawRoundedRect(ctx, 48, lotY, W - 96, 336, 30);
+        const lotY = flipReadable ? 372 : 168;
+        ctx.fillStyle = '#f6f1e6';
+        drawRoundedRect(ctx, 56, lotY, W - 112, 404, 36);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(120, 96, 72, 0.25)';
-        ctx.lineWidth = 6;
+        ctx.strokeStyle = 'rgba(120, 96, 72, 0.28)';
+        ctx.lineWidth = 7;
         ctx.stroke();
 
         // Cụm chữ mép ngoài (không bao giờ bị nhà che)
         this.drawNameAndPriceOuter(
           ctx,
           W,
-          flipReadable ? 18 : H - 294,
-          276,
+          flipReadable ? 22 : H - 352,
+          330,
           cell.name,
           cell.price,
           '#0f766e',
@@ -475,8 +475,8 @@ export class TextureLibrary {
         this.drawNameAndPriceOuter(
           ctx,
           W,
-          flipReadable ? 18 : H - 294,
-          276,
+          flipReadable ? 22 : H - 352,
+          330,
           cell.name,
           cell.price ?? 200,
           '#0284c7',
@@ -488,21 +488,21 @@ export class TextureLibrary {
           chest: '#e0f2fe',
           tax: '#ffe4e6',
         };
-        ctx.fillStyle = tintMap[cell.type] ?? '#fffdf7';
-        ctx.fillRect(16, 16, W - 32, H - 32);
+        ctx.fillStyle = tintMap[cell.type] ?? '#ffffff';
+        ctx.fillRect(20, 20, W - 40, H - 40);
 
-        const iconY = flipReadable ? 336 : 220;
+        const iconY = flipReadable ? 404 : 264;
         if (cell.icon) {
           const img = this.images.get(`/assets/emoji/${cell.icon}.png`);
-          if (img) ctx.drawImage(img, (W - 220) / 2, iconY, 220, 220);
+          if (img) ctx.drawImage(img, (W - 264) / 2, iconY, 264, 264);
         }
 
         if (cell.taxAmount) {
           this.drawNameAndPriceOuter(
             ctx,
             W,
-            flipReadable ? 20 : H - 284,
-            264,
+            flipReadable ? 24 : H - 340,
+            316,
             cell.name,
             cell.taxAmount,
             '#dc2626',
@@ -512,8 +512,8 @@ export class TextureLibrary {
           this.drawNameAndPriceOuter(
             ctx,
             W,
-            flipReadable ? 20 : H - 234,
-            214,
+            flipReadable ? 24 : H - 280,
+            256,
             cell.name,
             undefined,
             '#d97706',
@@ -521,11 +521,11 @@ export class TextureLibrary {
           );
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.font = `900 56px ${FONT_BODY}`;
-          ctx.lineWidth = 11;
+          ctx.font = `900 66px ${FONT_BODY}`;
+          ctx.lineWidth = 13;
           ctx.strokeStyle = '#ffffff';
           const tag = cell.type === 'chance' ? 'RÚT THẺ!' : 'QUÀ TẶNG!';
-          const tagY = flipReadable ? 694 : 114;
+          const tagY = flipReadable ? 832 : 136;
           ctx.strokeText(tag, W / 2, tagY);
           ctx.fillStyle = cell.type === 'chance' ? '#b45309' : '#0369a1';
           ctx.fillText(tag, W / 2, tagY);
@@ -541,136 +541,243 @@ export class TextureLibrary {
     return tex;
   }
 
-  /** Nền Quảng Trường & Đường Phố Thành Phố 3D (1024×1024) — 4 khu phố bo góc + đại lộ chữ + + vòng xoay trung tâm lăn xúc xắc */
-  createCenterTexture(anisotropy = 4): THREE.CanvasTexture {
+  /** Nền Quảng Trường & Đường Phố Thành Phố 3D (1536×1536) — lát gạch đá sáng, cỏ công viên nhiều sắc độ, bóng AO nhẹ & mosaic vòng xoay */
+  createCenterTexture(anisotropy = 8): THREE.CanvasTexture {
+    const S = 1536;
+    const canvas = document.createElement('canvas');
+    canvas.width = S;
+    canvas.height = S;
+    const ctx = canvas.getContext('2d')!;
+
+    // Nền vỉa hè đá kem sáng sạch đẹp + vân gạch lát mờ
+    ctx.fillStyle = '#f8f4ea';
+    ctx.fillRect(0, 0, S, S);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+    ctx.lineWidth = 2;
+    for (let g = 0; g < S; g += 48) {
+      ctx.beginPath();
+      ctx.moveTo(g, 0);
+      ctx.lineTo(g, S);
+      ctx.moveTo(0, g);
+      ctx.lineTo(S, g);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 24;
+    ctx.strokeRect(12, 12, S - 24, S - 24);
+
+    // 4 khối khu phố/công viên bo góc có bóng đổ tiếp xúc (AO) & cỏ nhiều sắc độ
+    const pad = 62;
+    const roadHalf = 110;
+    const quadSize = S / 2 - pad - roadHalf;
+    const quads: Array<{ x: number; y: number; fill: string; innerA: string; innerB: string }> = [
+      { x: pad, y: pad, fill: '#e2e8f0', innerA: '#bbf7d0', innerB: '#86efac' },
+      { x: S / 2 + roadHalf, y: pad, fill: '#e2e8f0', innerA: '#fef9c3', innerB: '#fde68a' },
+      { x: pad, y: S / 2 + roadHalf, fill: '#e2e8f0', innerA: '#d9f99d', innerB: '#bef264' },
+      { x: S / 2 + roadHalf, y: S / 2 + roadHalf, fill: '#e2e8f0', innerA: '#a7f3d0', innerB: '#6ee7b7' },
+    ];
+    for (const q of quads) {
+      // Bóng mềm tiếp xúc dưới vỉa hè khu phố
+      drawRoundedRect(ctx, q.x + 8, q.y + 10, quadSize, quadSize, 62);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.1)';
+      ctx.fill();
+
+      drawRoundedRect(ctx, q.x, q.y, quadSize, quadSize, 62);
+      ctx.fillStyle = q.fill;
+      ctx.fill();
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.stroke();
+
+      const grad = ctx.createLinearGradient(q.x, q.y, q.x + quadSize, q.y + quadSize);
+      grad.addColorStop(0, q.innerA);
+      grad.addColorStop(1, q.innerB);
+      drawRoundedRect(ctx, q.x + 32, q.y + 32, quadSize - 64, quadSize - 64, 44);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.stroke();
+    }
+
+    // Đại lộ hình dấu + màu nhựa đường xám xanh đậm sạch
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(0, S / 2 - roadHalf, S, roadHalf * 2);
+    ctx.fillRect(S / 2 - roadHalf, 0, roadHalf * 2, S);
+
+    // Lề đường trắng mảnh 2 bên đại lộ
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, S / 2 - roadHalf, S, 10);
+    ctx.fillRect(0, S / 2 + roadHalf - 10, S, 10);
+    ctx.fillRect(S / 2 - roadHalf, 0, 10, S);
+    ctx.fillRect(S / 2 + roadHalf - 10, 0, 10, S);
+
+    // Vạch kẻ làn vàng sắc nét
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 9;
+    ctx.setLineDash([42, 32]);
+    ctx.beginPath();
+    ctx.moveTo(20, S / 2);
+    ctx.lineTo(S - 20, S / 2);
+    ctx.moveTo(S / 2, 20);
+    ctx.lineTo(S / 2, S - 20);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Vạch ngựa vằn đi bộ trắng tại 4 cửa vào vòng xoay trung tâm
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    for (let i = -2; i <= 2; i++) {
+      const off = i * 36;
+      ctx.fillRect(S / 2 + off - 10, S / 2 - 378, 20, 50);
+      ctx.fillRect(S / 2 + off - 10, S / 2 + 328, 20, 50);
+      ctx.fillRect(S / 2 - 378, S / 2 + off - 10, 50, 20);
+      ctx.fillRect(S / 2 + 328, S / 2 + off - 10, 50, 20);
+    }
+
+    // Vòng xuyến nhựa đường bao quanh quảng trường giữa
+    ctx.beginPath();
+    ctx.arc(S / 2, S / 2, 348, 0, Math.PI * 2);
+    ctx.fillStyle = '#334155';
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.stroke();
+
+    // Quảng trường đá mosaic vàng kem thoáng sạch ở chính giữa (nơi 2 xúc xắc 3D lăn)
+    ctx.beginPath();
+    ctx.arc(S / 2, S / 2, 308, 0, Math.PI * 2);
+    const plaza = ctx.createRadialGradient(S / 2, S / 2, 32, S / 2, S / 2, 308);
+    plaza.addColorStop(0, '#ffffff');
+    plaza.addColorStop(0.65, '#fef3c7');
+    plaza.addColorStop(1, '#e5d5b7');
+    ctx.fillStyle = plaza;
+    ctx.fill();
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.stroke();
+
+    // Tia mosaic hướng tâm & vòng đài nước xanh ngọc ở tâm quảng trường
+    ctx.save();
+    ctx.strokeStyle = 'rgba(180, 83, 9, 0.14)';
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(S / 2 + Math.cos(a) * 116, S / 2 + Math.sin(a) * 116);
+      ctx.lineTo(S / 2 + Math.cos(a) * 294, S / 2 + Math.sin(a) * 294);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(S / 2, S / 2, 224, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(180, 83, 9, 0.28)';
+    ctx.lineWidth = 8;
+    ctx.setLineDash([20, 18]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.arc(S / 2, S / 2, 110, 0, Math.PI * 2);
+    const pond = ctx.createRadialGradient(S / 2 - 22, S / 2 - 22, 12, S / 2, S / 2, 110);
+    pond.addColorStop(0, '#e0f2fe');
+    pond.addColorStop(0.6, '#38bdf8');
+    pond.addColorStop(1, '#0284c7');
+    ctx.fillStyle = pond;
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    return this.register(canvas, anisotropy);
+  }
+
+  /** Texture lá sen cách điệu (512×512) có gân lá tỏa tâm & khuyết lá tự nhiên */
+  createLotusPadTexture(): THREE.CanvasTexture {
+    const S = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = S;
+    canvas.height = S;
+    const ctx = canvas.getContext('2d')!;
+    const cx = S / 2;
+    const cy = S / 2;
+
+    ctx.clearRect(0, 0, S, S);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, S * 0.46, 0.22, Math.PI * 2 - 0.14);
+    ctx.closePath();
+
+    const grad = ctx.createRadialGradient(cx, cy, 18, cx, cy, S * 0.46);
+    grad.addColorStop(0, '#bef264');
+    grad.addColorStop(0.35, '#4ade80');
+    grad.addColorStop(0.82, '#16a34a');
+    grad.addColorStop(1, '#15803d');
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = '#166534';
+    ctx.stroke();
+
+    // Gân lá sen tỏa tâm mềm mại
+    ctx.strokeStyle = 'rgba(220, 252, 231, 0.58)';
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 14; i++) {
+      const a = 0.42 + (i / 13) * (Math.PI * 2 - 0.72);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 14, cy + Math.sin(a) * 14);
+      ctx.lineTo(cx + Math.cos(a) * (S * 0.43), cy + Math.sin(a) * (S * 0.43));
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+    ctx.fillStyle = '#dcfce7';
+    ctx.fill();
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    this.textures.push(tex);
+    return tex;
+  }
+
+  createOceanTexture(): THREE.CanvasTexture {
     const S = 1024;
     const canvas = document.createElement('canvas');
     canvas.width = S;
     canvas.height = S;
     const ctx = canvas.getContext('2d')!;
 
-    // Nền vỉa hè đá kem sáng sạch đẹp
-    ctx.fillStyle = '#f5efe2';
-    ctx.fillRect(0, 0, S, S);
-
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 18;
-    ctx.strokeRect(9, 9, S - 18, S - 18);
-
-    // 4 khối khu phố/công viên bo góc (bệ đặt cụm nhà 3D, chừa đại lộ chữ + rộng ở giữa)
-    const pad = 42;
-    const roadHalf = 74;
-    const quadSize = S / 2 - pad - roadHalf;
-    const quads: Array<{ x: number; y: number; fill: string; inner: string }> = [
-      { x: pad, y: pad, fill: '#e2e8f0', inner: '#d9f99d' }, // Bắc: Cao ốc
-      { x: S / 2 + roadHalf, y: pad, fill: '#e2e8f0', inner: '#fef3c7' }, // Đông: Thương mại
-      { x: pad, y: S / 2 + roadHalf, fill: '#e2e8f0', inner: '#bbf7d0' }, // Tây: Dân cư
-      { x: S / 2 + roadHalf, y: S / 2 + roadHalf, fill: '#e2e8f0', inner: '#a7f3d0' }, // Nam: Công viên
-    ];
-    for (const q of quads) {
-      drawRoundedRect(ctx, q.x, q.y, quadSize, quadSize, 42);
-      ctx.fillStyle = q.fill;
-      ctx.fill();
-      ctx.lineWidth = 8;
-      ctx.strokeStyle = '#cbd5e1';
-      ctx.stroke();
-
-      drawRoundedRect(ctx, q.x + 22, q.y + 22, quadSize - 44, quadSize - 44, 30);
-      ctx.fillStyle = q.inner;
-      ctx.fill();
-    }
-
-    // Đại lộ hình dấu + màu nhựa đường xám dịu
-    ctx.fillStyle = '#475569';
-    ctx.fillRect(0, S / 2 - roadHalf, S, roadHalf * 2);
-    ctx.fillRect(S / 2 - roadHalf, 0, roadHalf * 2, S);
-
-    // Vạch kẻ làn vàng đứt nét trên đại lộ
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 7;
-    ctx.setLineDash([28, 22]);
-    ctx.beginPath();
-    ctx.moveTo(16, S / 2);
-    ctx.lineTo(S - 16, S / 2);
-    ctx.moveTo(S / 2, 16);
-    ctx.lineTo(S / 2, S - 16);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // Vạch ngựa vằn đi bộ trắng tại 4 cửa vào vòng xoay trung tâm
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-    for (let i = -2; i <= 2; i++) {
-      const off = i * 24;
-      ctx.fillRect(S / 2 + off - 7, S / 2 - 252, 14, 34);
-      ctx.fillRect(S / 2 + off - 7, S / 2 + 218, 14, 34);
-      ctx.fillRect(S / 2 - 252, S / 2 + off - 7, 34, 14);
-      ctx.fillRect(S / 2 + 218, S / 2 + off - 7, 34, 14);
-    }
-
-    // Vòng xuyến nhựa đường bao quanh quảng trường giữa
-    ctx.beginPath();
-    ctx.arc(S / 2, S / 2, 232, 0, Math.PI * 2);
-    ctx.fillStyle = '#475569';
-    ctx.fill();
-
-    // Quảng trường đá kem vàng nhạt thoáng sạch ở chính giữa (nơi 2 xúc xắc 3D lăn)
-    ctx.beginPath();
-    ctx.arc(S / 2, S / 2, 206, 0, Math.PI * 2);
-    const plaza = ctx.createRadialGradient(S / 2, S / 2, 24, S / 2, S / 2, 206);
-    plaza.addColorStop(0, '#fffdf7');
-    plaza.addColorStop(0.75, '#fef3c7');
-    plaza.addColorStop(1, '#e7dcc5');
-    ctx.fillStyle = plaza;
-    ctx.fill();
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.stroke();
-
-    // Họa tiết vòng trang trí mảnh ở tâm quảng trường
-    ctx.beginPath();
-    ctx.arc(S / 2, S / 2, 152, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(180, 83, 9, 0.22)';
-    ctx.lineWidth = 6;
-    ctx.setLineDash([14, 14]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.beginPath();
-    ctx.arc(S / 2, S / 2, 72, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.55)';
-    ctx.fill();
-    ctx.lineWidth = 5;
-    ctx.strokeStyle = '#38bdf8';
-    ctx.stroke();
-
-    return this.register(canvas, anisotropy);
-  }
-
-  createOceanTexture(): THREE.CanvasTexture {
-    const S = 512;
-    const canvas = document.createElement('canvas');
-    canvas.width = S;
-    canvas.height = S;
-    const ctx = canvas.getContext('2d')!;
-
-    const grad = ctx.createRadialGradient(S / 2, S / 2, 24, S / 2, S / 2, S * 0.54);
-    grad.addColorStop(0, '#5eead4');
-    grad.addColorStop(0.28, '#22d3ee');
-    grad.addColorStop(0.58, '#06b6d4');
-    grad.addColorStop(1, '#0284c7');
+    const grad = ctx.createRadialGradient(S / 2, S / 2, 48, S / 2, S / 2, S * 0.56);
+    grad.addColorStop(0, '#99f6e4');
+    grad.addColorStop(0.28, '#2dd4bf');
+    grad.addColorStop(0.62, '#06b6d4');
+    grad.addColorStop(1, '#0369a1');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, S, S);
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-    ctx.lineWidth = 3;
-    for (let i = 0; i < 42; i++) {
-      const a = (i / 42) * Math.PI * 2 + Math.sin(i * 3.1) * 0.2;
-      const r = 90 + (i % 6) * 28;
+    // Lớp sóng caustic lấp lánh dịu mắt
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 4;
+    for (let i = 0; i < 84; i++) {
+      const a = (i / 84) * Math.PI * 2 + Math.sin(i * 2.7) * 0.25;
+      const r = 130 + (i % 9) * 44;
       ctx.beginPath();
-      ctx.arc(S / 2, S / 2, r, a, a + 0.25);
+      ctx.arc(S / 2, S / 2, r, a, a + 0.22);
       ctx.stroke();
     }
-    return this.register(canvas, 2);
+    ctx.fillStyle = 'rgba(236, 254, 255, 0.24)';
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const r = 210 + (i % 5) * 62;
+      ctx.beginPath();
+      ctx.ellipse(S / 2 + Math.cos(a) * r, S / 2 + Math.sin(a) * r, 24, 6, a + Math.PI / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return this.register(canvas, 4);
   }
 
   createDiceTextures(): THREE.CanvasTexture[] {

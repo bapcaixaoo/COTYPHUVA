@@ -429,7 +429,7 @@ function rollDice(rng: Rng, pl: PlayerState): [number, number] {
 
 function triggerStartGift(s: GameState, ev: GameEvent[], rng: Rng, pl: PlayerState) {
   const [roll] = rng.draw('start-gift', [4], (v) => {
-    const names = ['Thưởng nóng +400K', 'Nâng miễn phí +1 cấp đất', 'Thẻ Miễn Tiền Thuê', 'Mở Lễ Hội miễn phí'];
+    const names = ['Thưởng nóng +400K', 'Nâng miễn phí +1 cấp đất', 'Thẻ Miễn Thuê & Thuế', 'Mở Lễ Hội miễn phí'];
     return `${pl.name} mở quà Start: ${names[v[0]]}`;
   });
 
@@ -489,7 +489,7 @@ function triggerStartGift(s: GameState, ev: GameEvent[], rng: Rng, pl: PlayerSta
 
   if (roll === 2) {
     pl.rentFreeCards++;
-    const label = 'Nhận Thẻ Miễn Tiền Thuê (1 lần)!';
+    const label = 'Nhận Thẻ Miễn Thuê & Thuế (1 lần)!';
     ev.push({ type: 'corner', corner: 'startGift', playerId: pl.id, giftKind: 'rentFree', label });
     log(s, `🎁 ${pl.name} mở quà Start: ${label}`, 'corner');
     return;
@@ -584,13 +584,19 @@ function landOn(
       if (rent > 0 && pl.rentFreeCards > 0) {
         pl.rentFreeCards--;
         ev.push({ type: 'rentFreeUsed', playerId: pl.id, cell: cell.index, saved: rent });
-        log(s, `🛡️ ${pl.name} dùng Thẻ Miễn Tiền Thuê tại ${cell.name} (tiết kiệm ${formatMoney(rent)})!`, 'card');
+        log(s, `🛡️ ${pl.name} dùng Thẻ Miễn Thuê & Thuế tại ${cell.name} (tiết kiệm ${formatMoney(rent)})!`, 'card');
         return;
       }
       charge(s, ev, pl, p.owner, rent, `thuê ${cell.name}${p.festival ? ' (Lễ Hội ×2)' : ''}`, cell.index);
       return;
     }
     case 'tax':
+      if (pl.rentFreeCards > 0 && (cell.taxAmount ?? 0) > 0) {
+        pl.rentFreeCards--;
+        ev.push({ type: 'rentFreeUsed', playerId: pl.id, cell: cell.index, saved: cell.taxAmount! });
+        log(s, `🛡️ ${pl.name} dùng Thẻ Miễn Thuê & Thuế tại ${cell.name} (tiết kiệm ${formatMoney(cell.taxAmount!)})!`, 'card');
+        return;
+      }
       charge(s, ev, pl, null, cell.taxAmount!, cell.name);
       return;
     case 'chance':

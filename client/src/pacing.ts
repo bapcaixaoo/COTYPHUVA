@@ -784,11 +784,12 @@ export class PacingController {
             scale: 1.15,
             maxDuration: 1.0,
           });
-          store.pushAutoReaction(ev.playerId, 'emote_faceHappy', 'Thoát nạn!', 2100);
+          const isTax = BOARD[ev.cell]?.type === 'tax';
+          store.pushAutoReaction(ev.playerId, 'emote_faceHappy', isTax ? 'Miễn thuế!' : 'Thoát nạn!', 2100);
           store.showCornerBanner(
             {
               kind: 'rentFree',
-              title: '🛡️ MIỄN TIỀN THUÊ!',
+              title: isTax ? '🛡️ MIỄN THUẾ THÀNH CÔNG!' : '🛡️ MIỄN TIỀN THUÊ!',
               subtitle: `Tiết kiệm ${formatMoney(ev.saved)} tại ${BOARD[ev.cell]?.name ?? ''}`,
             },
             ms(1700, 950),
@@ -845,11 +846,11 @@ export class PacingController {
               scale: 1.2,
               speed: 1.4,
             });
-            this.pixelFx.spawn('ui/coin-collect', {
-              anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -20 },
+            this.pixelFx.spawn('pickups/collect-burst', {
+              anchor: { kind: 'cell', cellIndex: ev.cell, offsetY: -18 },
               scale: 1.05,
-              speed: 1.45,
-              maxDuration: 1.1,
+              speed: 1.35,
+              maxDuration: 1.05,
             });
             if (BEACH_SET.has(ev.cell)) {
               this.pixelFx.spawnBeachJellyfishCombo(ev.cell);
@@ -948,11 +949,11 @@ export class PacingController {
                 GOLD_PALETTE,
                 1.35,
               );
-              this.pixelFx.spawn('ui/coin-collect', {
+              this.pixelFx.spawn('pickups/power-star', {
                 anchor: { kind: 'card', playerId: ev.toId },
-                scale: 0.95,
-                speed: 1.5,
-                maxDuration: 1.0,
+                scale: 0.9,
+                speed: 1.4,
+                maxDuration: 0.95,
                 decorative: true,
               });
             }
