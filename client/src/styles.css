@@ -496,6 +496,10 @@ input:focus, select:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba
 .action-dock.buy-panel { flex-direction: column; align-items: stretch; gap: 8px; padding: 11px 14px; min-width: 470px; }
 .action-dock.target-banner { background: linear-gradient(135deg, #fef3c7, #fde68a); border-color: #b45309; }
 .action-dock.target-banner.airport { background: linear-gradient(135deg, #e0f2fe, #bae6fd); border-color: #0369a1; }
+.action-dock.target-banner.demolish { background: linear-gradient(135deg, #fee2e2, #fecaca); border-color: #b91c1c; }
+.action-dock.target-banner.blackout { background: linear-gradient(135deg, #e0e7ff, #c7d2fe); border-color: #4338ca; }
+.action-dock.target-banner.forcedGift { background: linear-gradient(135deg, #f3e8ff, #e9d5ff); border-color: #7e22ce; }
+.action-dock.target-banner.forcedSell { background: linear-gradient(135deg, #ffedd5, #fed7aa); border-color: #c2410c; }
 
 .buy-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .buy-swatch { width: 14px; height: 28px; border-radius: 6px; border: 2px solid var(--line); flex-shrink: 0; }
@@ -593,6 +597,8 @@ input:focus, select:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba
 }
 .prop-row.selected { border-color: var(--gold); background: #fffbeb; }
 .prop-row.mortgaged { opacity: 0.65; }
+.prop-row.blackout { border-color: #4f46e5; background: #eef2ff; }
+.badge-blackout { background: #312e81; color: #fde047; border-color: #6366f1; font-size: 10px; padding: 1px 5px; }
 
 /* Deed Inspector */
 .deed-card {
@@ -623,6 +629,7 @@ input:focus, select:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba
 }
 .ink-stamp.mortgage { border-color: #b91c1c; color: #b91c1c; }
 .ink-stamp.festival { top: 68px; border-color: #d97706; color: #b45309; background: rgba(254, 243, 199, 0.9); }
+.ink-stamp.blackout { top: 92px; border-color: #4338ca; color: #fde047; background: rgba(49, 46, 129, 0.92); }
 
 /* Audio Popover */
 .popover {
@@ -677,29 +684,63 @@ input:focus, select:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba
 .corner-banner.airport { background: linear-gradient(135deg, #e0f2fe, #bae6fd); border-color: #0369a1; }
 .corner-banner.nearWin { background: linear-gradient(135deg, #fae8ff, #fde68a); border-color: #7c3aed; }
 .corner-banner.rentFree { background: linear-gradient(135deg, #ecfdf5, #bae6fd); border-color: #0f766e; }
+.corner-banner.demolish { background: linear-gradient(135deg, #fee2e2, #fca5a5); border-color: #991b1b; }
+.corner-banner.blackout { background: linear-gradient(135deg, #312e81, #4338ca); border-color: #a5b4fc; color: #fff; }
+.corner-banner.blackout .cb-sub { color: #e0e7ff; }
+.corner-banner.blackoutFree { background: linear-gradient(135deg, #e0e7ff, #bae6fd); border-color: #3730a3; }
+.corner-banner.gift { background: linear-gradient(135deg, #dcfce7, #fde68a); border-color: #15803d; }
+.corner-banner.forcedGift { background: linear-gradient(135deg, #f3e8ff, #fecdd3); border-color: #7e22ce; }
+.corner-banner.sell { background: linear-gradient(135deg, #dcfce7, #a7f3d0); border-color: #047857; }
+.corner-banner.forcedSell { background: linear-gradient(135deg, #fee2e2, #fed7aa); border-color: #b91c1c; }
 .cb-title { font-family: var(--font-head); font-size: 20px; font-weight: 800; line-height: 1.1; }
 .cb-sub { font-size: 12.5px; font-weight: 700; color: var(--ink-soft); margin-top: 2px; }
 
-/* 3D Flip Card */
+/* 3D Flip Card (interactive hold with progress bar & early dismiss) */
 .flip-card-stage {
-  position: fixed; top: 108px; left: 50%; transform: translateX(-50%);
-  perspective: 900px; z-index: 41; pointer-events: none;
+  position: fixed; top: 112px; left: 50%; transform: translateX(-50%);
+  perspective: 900px; z-index: 41; pointer-events: auto;
 }
 .flip-card-inner {
-  position: relative; width: 320px; min-height: 98px;
-  transform-style: preserve-3d; transition: transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative; width: 392px; min-height: 128px;
+  transform-style: preserve-3d; transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .flip-card-inner.flipped { transform: rotateY(180deg); }
 .flip-card-face {
   position: absolute; inset: 0; backface-visibility: hidden;
   display: flex; align-items: center; gap: 12px;
   padding: 12px 16px; border-radius: 18px;
-  border: 3px solid var(--line); box-shadow: 0 5px 0 var(--line);
+  border: 3px solid var(--line); box-shadow: 0 6px 0 var(--line), 0 18px 34px rgba(15, 23, 42, 0.28);
   background: linear-gradient(135deg, #fef3c7, #fde68a);
 }
 .flip-card-face.chest { background: linear-gradient(135deg, #e0f2fe, #bae6fd); }
-.flip-card-front { justify-content: center; font-family: var(--font-head); font-size: 18px; font-weight: 800; }
-.flip-card-back { transform: rotateY(180deg); background: var(--paper); }
+.flip-card-front { justify-content: center; font-family: var(--font-head); font-size: 20px; font-weight: 800; }
+.flip-card-back {
+  transform: rotateY(180deg); background: var(--paper);
+  flex-direction: column; justify-content: center; gap: 7px;
+}
+.card-progress-track {
+  width: 100%; height: 5px; border-radius: 99px;
+  background: rgba(45, 32, 22, 0.14); overflow: hidden;
+}
+.card-progress-fill {
+  width: 100%; height: 100%;
+  background: linear-gradient(90deg, #f59e0b, #ea580c);
+  transform-origin: left center;
+  animation: cardBarShrink linear forwards;
+}
+.card-progress-fill.chest { background: linear-gradient(90deg, #0ea5e9, #2563eb); }
+@keyframes cardBarShrink {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+.pixelfx-canvas {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 23;
+  image-rendering: pixelated;
+}
 
 /* Hover Tip & Speech Bubbles */
 .board-hover-tip {

@@ -6,9 +6,15 @@ export type Phase =
   | 'awaitUpgrade'
   | 'awaitFestival'
   | 'awaitAirport'
+  | 'awaitDemolish'
+  | 'awaitBlackout'
+  | 'awaitForcedGift'
+  | 'awaitForcedSell'
   | 'awaitDebt'
   | 'auction'
   | 'gameOver';
+
+export const TARGET_SELECT_SECONDS = 22;
 
 export type WinKind = 'monopoly3' | 'hotels6' | 'beaches4' | 'bankrupt' | 'time';
 export type TokenKey = 'fox' | 'duck' | 'panda' | 'penguin';
@@ -45,6 +51,8 @@ export interface PropState {
   mortgaged: boolean;
   /** ô đang mở Lễ Hội (×2 tiền thuê) */
   festival: boolean;
+  /** số vòng của CHỦ NHÀ còn bị cúp điện (0 = bình thường, 1..3 = miễn tiền thuê) */
+  blackoutTurns: number;
 }
 
 export interface Debt {
@@ -132,7 +140,9 @@ export interface GameState {
   startedAt: number;
   endsAt: number | null;
   turnDeadline: number | null;
-  /** server khoá tạm đồng hồ lượt trong khi client phát hiệu ứng (tối đa 10s) */
+  /** tổng thời gian của đồng hồ lượt hiện tại (giây) để UI vẽ đúng thanh tiến trình */
+  turnDurationSec: number;
+  /** server khoá tạm đồng hồ lượt trong khi client phát hiệu ứng (tối đa 16s) */
   animLockUntil: number | null;
   fair: { commit: string; clientSeed: string; count: number; recent: FairLogEntry[] };
 }
@@ -144,6 +154,12 @@ export type Action =
   | { type: 'decline' }
   | { type: 'chooseFestival'; cell: number }
   | { type: 'chooseAirport'; cell: number }
+  | { type: 'chooseDemolish'; cell: number }
+  | { type: 'chooseBlackout'; cell: number }
+  | { type: 'chooseForcedGift'; cell: number; to?: string }
+  | { type: 'chooseForcedSell'; cell: number }
+  | { type: 'sellProperty'; cell: number }
+  | { type: 'giftProperty'; cell: number; to: string }
   | { type: 'payJail' }
   | { type: 'useJailCard' }
   | { type: 'build'; cell: number }
@@ -176,7 +192,13 @@ export type GameEvent =
     }
   | { type: 'festivalSet'; playerId: string; cell: number }
   | { type: 'rentFreeUsed'; playerId: string; cell: number; saved: number }
-  | { type: 'money'; playerId: string; delta: number; reason?: string }
+  | { type: 'demolish'; byPlayerId: string; ownerId: string; cell: number; prevHouses: number; houses: number }
+  | { type: 'blackoutSet'; byPlayerId: string; ownerId: string; cell: number; turns: number }
+  | { type: 'blackoutTick'; ownerId: string; cell: number; turnsLeft: number }
+  | { type: 'blackoutSkipRent'; playerId: string; ownerId: string; cell: number; saved: number }
+  | { type: 'giftProperty'; fromId: string; toId: string; cell: number; forced: boolean }
+  | { type: 'sellProperty'; playerId: string; cell: number; amount: number; forced: boolean }
+  | { type: 'money'; playerId: string; delta: number; reason?: string; fromId?: string; toId?: string; cell?: number }
   | { type: 'buy'; playerId: string; cell: number; level: number }
   | { type: 'build'; cell: number; houses: number }
   | { type: 'sell'; cell: number; houses: number }

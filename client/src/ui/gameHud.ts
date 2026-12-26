@@ -23,14 +23,19 @@ import {
   canBuyLevel,
   canMortgage,
   canSell,
+  canSellProperty,
   canUnmortgage,
   canUpgradeTo,
   currentPlayer,
+  eligibleBlackoutCells,
+  eligibleDemolishCells,
   eligibleFestivalCells,
   getPlayer,
   liquidationValue,
   ownedBy,
   ownsGroup,
+  sellHouseRefund,
+  sellPropertyRefund,
   winProgress,
 } from '../../../shared/engine';
 import { EMOTE_KEYS, QUICK_CHATS, type RoomSnapshot } from '../../../shared/protocol';
@@ -136,15 +141,16 @@ export class GameHudView {
       else turnEl.textContent = game.turnDeadline ? formatCountdown(game.turnDeadline, now) : '∞';
     }
 
-    // Thanh tiến độ thời gian lượt trên thẻ người đang tới lượt
+    // Thanh tiến độ thời gian lượt trên thẻ người đang tới lượt (dùng turnDurationSec để hỗ trợ đồng hồ 22s chọn mục tiêu)
     const bar = this.root.querySelector<HTMLElement>('[data-timer-bar]');
     if (bar) {
+      const denomSec = game.turnDurationSec || game.options.turnSeconds;
       if (paused) {
         bar.className = 'turn-timer-fill paused';
         if (!bar.style.width) bar.style.width = '100%';
-      } else if (game.turnDeadline && game.options.turnSeconds > 0) {
+      } else if (game.turnDeadline && denomSec > 0) {
         const rem = Math.max(0, game.turnDeadline - now);
-        const pct = Math.min(100, Math.max(0, (rem / (game.options.turnSeconds * 1000)) * 100));
+        const pct = Math.min(100, Math.max(0, (rem / (denomSec * 1000)) * 100));
         bar.style.width = `${pct.toFixed(1)}%`;
         bar.className = pct < 25 ? 'turn-timer-fill urgent' : 'turn-timer-fill';
       } else {
@@ -378,8 +384,16 @@ export class GameHudView {
     if (me && !me.bankrupt && prop && prop.owner === me.id && !store.state.isAnimating) {
       const bErr = cell.type === 'property' ? canBuild(game, me.id, cellIdx) : 'N/A';
       const sErr = cell.type === 'property' ? canSell(game, me.id, cellIdx) : 'N/A';
+      const spErr = canSellProperty(game, me.id, cellIdx);
       const mErr = canMortgage(game, me.id, cellIdx);
       const uErr = canUnmortgage(game, me.id, cellIdx);
+      const inMyFreeTurn = currentPlayer(game).id === me.id && game.phase === 'preRoll' && game.debts.length === 0;
+      const inMyDebt = game.debts[0]?.debtor === me.id;
+      const opponents = game.players.filter((o) => o.id !== me.id && !o.bankrupt);
+      const canSellOutright = !spErr && (inMyFreeTurn || inMyDebt);
+      const canGiftNow = inMyFreeTurn && opponents.length > 0;
+      const refundOut = sellPropertyRefund(game, cellIdx, 0.65);
+
       actionBtns = `
         <div class="inspector-actions">
           ${
@@ -388,7 +402,7 @@ export class GameHudView {
                   + Xây (${formatMoney(cell.houseCost ?? 0)})
                 </button>
                 <button class="btn btn-xs btn-soft" data-prop-act="sell" data-cell="${cellIdx}" ${sErr ? `disabled title="${esc(sErr)}"` : ''}>
-                  - Bán (+${formatMoney(Math.floor((cell.houseCost ?? 0) / 2))})
+                  - Hạ (+${formatMoney(sellHouseRefund(cellIdx))})
                 </button>`
               : ''
           }
@@ -401,6 +415,12 @@ export class GameHudView {
                   Thế chấp (+${formatMoney(mortgageValue(cellIdx))})
                 </button>`
           }
+          <button class="btn btn-xs btn-danger" data-prop-act="sellProperty" data-cell="${cellIdx}" ${canSellOutright ? '' : 'disabled title="Chỉ bán đứt trong lượt mình hoặc khi đang nợ"'}>
+            🏷 Bán đứt (+${formatMoney(refundOut)})
+          </button>
+          <button class="btn btn-xs btn-sky" data-prop-act="giftProperty" data-cell="${cellIdx}" ${canGiftNow ? '' : 'disabled title="Chỉ tặng nhà trong lượt mình"'}>
+            🎁 Tặng nhà
+          </button>
         </div>
       `;
     }
@@ -411,6 +431,8 @@ export class GameHudView {
         ? `<div class="ink-stamp">ĐÃ SỞ HỮU</div>`
         : '';
     const festStamp = prop?.festival && !prop.mortgaged ? `<div class="ink-stamp festival">LỄ HỘI ×2</div>` : '';
+    const blackoutStamp =
+      prop && prop.blackoutTurns > 0 ? `<div class="ink-stamp blackout">⚡ CÚP ĐIỆN ${prop.blackoutTurns}V</div>` : '';
 
     return `
       <div class="deed-card">
@@ -419,7 +441,7 @@ export class GameHudView {
             <strong class="ellipsis" style="font-family:var(--font-head);font-size:15px;">${esc(cell.name)}</strong>
             <button class="btn-icon-sm" style="color:#fff;" data-act="close-inspector" title="Đóng">✕</button>
           </div>
-          ${stamp}${festStamp}
+          ${stamp}${festStamp}${blackoutStamp}
           <div class="deed-body">
             <div class="row-between muted" style="font-size:11px;font-weight:700;">
               <span>${cell.group ? GROUP_NAMES[cell.group] : esc(cell.sub ?? '')}</span>
@@ -501,11 +523,18 @@ export class GameHudView {
                   const sErr = c.type === 'property' ? canSell(game, me!.id, idx) : 'N/A';
                   const mErr = canMortgage(game, me!.id, idx);
                   const uErr = canUnmortgage(game, me!.id, idx);
+                  const inMyFreeTurn =
+                    currentPlayer(game).id === me!.id && game.phase === 'preRoll' && game.debts.length === 0;
+                  const inMyDebt = game.debts[0]?.debtor === me!.id;
+                  const canSellOut = inMyFreeTurn || inMyDebt;
+                  const opponents = game.players.filter((o) => o.id !== me!.id && !o.bankrupt);
+                  const canGiftNow = inMyFreeTurn && opponents.length > 0;
+                  const refundOut = sellPropertyRefund(game, idx, 0.65);
                   const gcol = c.group ? GROUP_COLORS[c.group] : '#0284c7';
                   return `
-                    <div class="prop-row ${store.state.selectedCell === idx ? 'selected' : ''} ${p.mortgaged ? 'mortgaged' : ''}" style="--gcolor:${gcol};" data-select-cell="${idx}">
+                    <div class="prop-row ${store.state.selectedCell === idx ? 'selected' : ''} ${p.mortgaged ? 'mortgaged' : ''} ${p.blackoutTurns > 0 ? 'blackout' : ''}" style="--gcolor:${gcol};" data-select-cell="${idx}">
                       <div class="row-between">
-                        <strong style="font-size:12.5px;">${esc(c.name)} ${p.festival ? '🎉' : ''}</strong>
+                        <strong style="font-size:12.5px;">${esc(c.name)} ${p.festival ? '🎉' : ''} ${p.blackoutTurns > 0 ? `<span class="badge badge-blackout">⚡${p.blackoutTurns}</span>` : ''}</strong>
                         <span class="num" style="font-size:11.5px;font-weight:800;">
                           ${p.mortgaged ? '<span class="text-danger">Thế chấp</span>' : p.houses === 5 ? '🏨 KS' : p.houses > 0 ? `${p.houses} nhà` : formatMoney(c.price ?? 0)}
                         </span>
@@ -514,7 +543,7 @@ export class GameHudView {
                         ${
                           c.type === 'property'
                             ? `<button class="btn btn-xs btn-emerald" data-prop-act="build" data-cell="${idx}" ${bErr ? `disabled title="${esc(bErr)}"` : ''}>+Nhà</button>
-                               <button class="btn btn-xs btn-soft" data-prop-act="sell" data-cell="${idx}" ${sErr ? `disabled title="${esc(sErr)}"` : ''}>-Nhà</button>`
+                               <button class="btn btn-xs btn-soft" data-prop-act="sell" data-cell="${idx}" ${sErr ? `disabled title="${esc(sErr)}"` : ''}>-Hạ 60%</button>`
                             : ''
                         }
                         ${
@@ -522,6 +551,8 @@ export class GameHudView {
                             ? `<button class="btn btn-xs btn-primary" data-prop-act="unmortgage" data-cell="${idx}" ${uErr ? `disabled title="${esc(uErr)}"` : ''}>Chuộc</button>`
                             : `<button class="btn btn-xs btn-warn" data-prop-act="mortgage" data-cell="${idx}" ${mErr ? `disabled title="${esc(mErr)}"` : ''}>TC +${formatMoney(mortgageValue(idx))}</button>`
                         }
+                        <button class="btn btn-xs btn-danger" data-prop-act="sellProperty" data-cell="${idx}" ${canSellOut ? '' : 'disabled'}>Bán +${formatMoney(refundOut)}</button>
+                        <button class="btn btn-xs btn-sky" data-prop-act="giftProperty" data-cell="${idx}" ${canGiftNow ? '' : 'disabled'}>🎁</button>
                       </div>
                     </div>
                   `;
@@ -575,6 +606,7 @@ export class GameHudView {
     const b = store.state.cardBanner;
     if (!b) return '';
     const isChest = b.deck === 'chest';
+    const remMs = Math.max(200, Math.round(b.durationMs - (performance.now() - b.startedAt)));
     return `
       <div class="flip-card-stage">
         <div class="flip-card-inner ${b.flipped ? 'flipped' : ''}">
@@ -583,12 +615,21 @@ export class GameHudView {
             <span>${isChest ? 'THẺ KHÍ VẬN' : 'THẺ CƠ HỘI'}</span>
           </div>
           <div class="flip-card-face flip-card-back ${isChest ? 'chest' : ''}">
-            <img class="ico-lg" src="/assets/emoji/${isChest ? 'wrapped_gift' : 'red_question_mark'}.png" alt="" />
-            <div class="col" style="gap:2px;">
-              <strong style="font-family:var(--font-head);font-size:13px;color:${isChest ? '#0284c7' : '#b45309'};">
-                ${isChest ? 'KHÍ VẬN' : 'CƠ HỘI'} · ${esc(b.playerName)}
-              </strong>
-              <span style="font-size:13px;font-weight:700;line-height:1.3;">${esc(b.text)}</span>
+            <div class="row" style="gap:12px;align-items:center;width:100%;">
+              <img class="ico-lg" src="/assets/emoji/${isChest ? 'wrapped_gift' : 'red_question_mark'}.png" alt="" />
+              <div class="col grow" style="gap:3px;min-width:0;">
+                <strong style="font-family:var(--font-head);font-size:13.5px;color:${isChest ? '#0284c7' : '#b45309'};">
+                  ${isChest ? 'KHÍ VẬN' : 'CƠ HỘI'} · ${esc(b.playerName)}
+                </strong>
+                <span style="font-size:14px;font-weight:700;line-height:1.35;">${esc(b.text)}</span>
+              </div>
+            </div>
+            <div class="card-progress-track">
+              <div class="card-progress-fill ${isChest ? 'chest' : ''}" style="animation-duration:${remMs}ms;"></div>
+            </div>
+            <div class="row-between" style="width:100%;margin-top:2px;">
+              <span class="muted" style="font-size:10.5px;font-weight:700;">Tự động tiếp tục sau khi đọc</span>
+              <button type="button" class="btn btn-xs btn-primary" data-act="dismiss-card">Tiếp tục ngay →</button>
             </div>
           </div>
         </div>
@@ -858,6 +899,66 @@ export class GameHudView {
       `;
     }
 
+    if (game.phase === 'awaitDemolish') {
+      const choices = eligibleDemolishCells(game, me.id);
+      return `
+        <div class="action-dock target-banner demolish">
+          <strong style="font-family:var(--font-head);font-size:14.5px;">💥 Phá nhà: Chọn 1 nhà đối thủ để hạ 1 cấp!</strong>
+          <div class="row wrap" style="gap:4px;">
+            ${choices
+              .slice(0, 4)
+              .map((i) => `<button type="button" class="btn btn-xs btn-danger" data-pick-target="chooseDemolish:${i}">${esc(BOARD[i].name)}</button>`)
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (game.phase === 'awaitBlackout') {
+      const choices = eligibleBlackoutCells(game, me.id);
+      return `
+        <div class="action-dock target-banner blackout">
+          <strong style="font-family:var(--font-head);font-size:14.5px;">⚡ Cúp điện 3 vòng: Chọn 1 ô đất đối thủ!</strong>
+          <div class="row wrap" style="gap:4px;">
+            ${choices
+              .slice(0, 4)
+              .map((i) => `<button type="button" class="btn btn-xs btn-primary" data-pick-target="chooseBlackout:${i}">${esc(BOARD[i].name)}</button>`)
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (game.phase === 'awaitForcedGift') {
+      const choices = ownedBy(game, me.id);
+      return `
+        <div class="action-dock target-banner forcedGift">
+          <strong style="font-family:var(--font-head);font-size:14.5px;">😱 Buộc tặng nhà: Chọn 1 mảnh đất chuyển cho đối thủ!</strong>
+          <div class="row wrap" style="gap:4px;">
+            ${choices
+              .slice(0, 4)
+              .map((i) => `<button type="button" class="btn btn-xs btn-warn" data-pick-target="chooseForcedGift:${i}">${esc(BOARD[i].name)}</button>`)
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if (game.phase === 'awaitForcedSell') {
+      const choices = ownedBy(game, me.id);
+      return `
+        <div class="action-dock target-banner forcedSell">
+          <strong style="font-family:var(--font-head);font-size:14.5px;">🔨 Giải tỏa: Chọn 1 mảnh đất buộc bán về Ngân hàng (60%)!</strong>
+          <div class="row wrap" style="gap:4px;">
+            ${choices
+              .slice(0, 4)
+              .map((i) => `<button type="button" class="btn btn-xs btn-danger" data-pick-target="chooseForcedSell:${i}">${esc(BOARD[i].name)}</button>`)
+              .join('')}
+          </div>
+        </div>
+      `;
+    }
+
     return `<div class="action-dock waiting">${this.renderDicePill(game.dice)}<span class="muted">Đang xử lý...</span></div>`;
   }
 
@@ -896,6 +997,7 @@ export class GameHudView {
     if (store.state.openPopover === 'audio') bindAudioPopoverEvents(this.root, this.deps.sound);
 
     q('[data-act="close-inspector"]')?.addEventListener('click', () => store.setSelectedCell(null));
+    q('[data-act="dismiss-card"]')?.addEventListener('click', () => store.dismissCardBanner());
     q('[data-drawer-close]')?.addEventListener('click', () => store.closeDrawer());
     q('[data-act="open-trade"]')?.addEventListener('click', () => this.deps.onOpenTrade(null));
 
@@ -964,11 +1066,48 @@ export class GameHudView {
         this.sendGameAction({ type: 'chooseFestival', cell: Number(btn.dataset.pickFestival) });
       });
     });
+    this.root.querySelectorAll<HTMLButtonElement>('[data-pick-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [type, rawCell] = (btn.dataset.pickTarget ?? '').split(':');
+        const cell = Number(rawCell);
+        if (
+          type === 'chooseDemolish' ||
+          type === 'chooseBlackout' ||
+          type === 'chooseForcedGift' ||
+          type === 'chooseForcedSell'
+        ) {
+          this.sendGameAction({ type, cell });
+        }
+      });
+    });
     this.root.querySelectorAll<HTMLButtonElement>('[data-prop-act]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const cell = Number(btn.dataset.cell);
-        const type = btn.dataset.propAct as 'build' | 'sell' | 'mortgage' | 'unmortgage';
+        const type = btn.dataset.propAct as
+          | 'build'
+          | 'sell'
+          | 'mortgage'
+          | 'unmortgage'
+          | 'sellProperty'
+          | 'giftProperty';
+        if (type === 'sellProperty') {
+          const g = snap.game;
+          const refund = g ? sellPropertyRefund(g, cell, 0.65) : 0;
+          if (!window.confirm(`Bán đứt ${BOARD[cell].name} về Ngân hàng để nhận ${formatMoney(refund)}?`)) return;
+          this.sendGameAction({ type: 'sellProperty', cell });
+          return;
+        }
+        if (type === 'giftProperty') {
+          const g = snap.game;
+          if (!g || !me) return;
+          const opponents = g.players.filter((o) => o.id !== me.id && !o.bankrupt);
+          if (opponents.length === 0) return;
+          const target = opponents[0];
+          if (!window.confirm(`Tặng miễn phí ${BOARD[cell].name} (giữ nguyên cấp nhà) cho ${target.name}?`)) return;
+          this.sendGameAction({ type: 'giftProperty', cell, to: target.id });
+          return;
+        }
         this.sendGameAction({ type, cell });
       });
     });

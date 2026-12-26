@@ -1,10 +1,19 @@
 import './styles.css';
 import { AIRPORT_INDEX, BOARD, GROUP_COLORS, formatMoney, isOwnable } from '../../shared/board';
-import { currentPlayer, eligibleFestivalCells, getPlayer, rentFor } from '../../shared/engine';
+import {
+  currentPlayer,
+  eligibleBlackoutCells,
+  eligibleDemolishCells,
+  eligibleFestivalCells,
+  getPlayer,
+  ownedBy,
+  rentFor,
+} from '../../shared/engine';
 import type { RoomSnapshot } from '../../shared/protocol';
 import type { GameState } from '../../shared/types';
 import { resolveEmoteUrl } from './emotes';
 import { FxManager } from './fx';
+import { PixelFxOverlay } from './fx/pixelFxOverlay';
 import { NetClient } from './net';
 import { PacingController } from './pacing';
 import { BoardScene } from './scene/boardScene';
@@ -49,6 +58,7 @@ const sound = new SoundManager(
 );
 
 const fx = new FxManager(fxLayer);
+let pixelFx!: PixelFxOverlay;
 
 const boardScene = new BoardScene(
   canvasLayer,
@@ -78,6 +88,50 @@ const boardScene = new BoardScene(
         store.toast('Hãy chọn một ô khác ô Sân Bay!', 'warn');
         return;
       }
+      if (game.phase === 'awaitDemolish') {
+        const allowed = eligibleDemolishCells(game, myId);
+        if (allowed.includes(cellIndex)) {
+          void net.sendAction({ type: 'chooseDemolish', cell: cellIndex }).then((r) => {
+            if (!r.ok) store.toast(r.error, 'err');
+          });
+          return;
+        }
+        store.toast('Hãy chọn 1 căn nhà (Lv1+) của đối thủ để phá hạ 1 cấp!', 'warn');
+        return;
+      }
+      if (game.phase === 'awaitBlackout') {
+        const allowed = eligibleBlackoutCells(game, myId);
+        if (allowed.includes(cellIndex)) {
+          void net.sendAction({ type: 'chooseBlackout', cell: cellIndex }).then((r) => {
+            if (!r.ok) store.toast(r.error, 'err');
+          });
+          return;
+        }
+        store.toast('Hãy chọn 1 ô đất hợp lệ của đối thủ để cúp điện!', 'warn');
+        return;
+      }
+      if (game.phase === 'awaitForcedGift') {
+        const allowed = ownedBy(game, myId);
+        if (allowed.includes(cellIndex)) {
+          void net.sendAction({ type: 'chooseForcedGift', cell: cellIndex }).then((r) => {
+            if (!r.ok) store.toast(r.error, 'err');
+          });
+          return;
+        }
+        store.toast('Hãy chọn 1 mảnh đất của bạn để buộc tặng!', 'warn');
+        return;
+      }
+      if (game.phase === 'awaitForcedSell') {
+        const allowed = ownedBy(game, myId);
+        if (allowed.includes(cellIndex)) {
+          void net.sendAction({ type: 'chooseForcedSell', cell: cellIndex }).then((r) => {
+            if (!r.ok) store.toast(r.error, 'err');
+          });
+          return;
+        }
+        store.toast('Hãy chọn 1 mảnh đất của bạn để buộc bán giải tỏa!', 'warn');
+        return;
+      }
     }
     if (game) {
       const next = store.state.selectedCell === cellIndex ? null : cellIndex;
@@ -92,6 +146,11 @@ const boardScene = new BoardScene(
     updateSpeech3DPositions();
   },
 );
+
+pixelFx = new PixelFxOverlay(fxLayer, {
+  cellScreenPos: (idx) => boardScene.getCellScreenPosition(idx),
+  playerScreenPos: (id) => boardScene.getPlayerScreenPosition(id),
+});
 
 let lastUiScreen: 'home' | 'lobby' | 'game' = 'home';
 let workingGameOverlay: GameState | null = null;
@@ -128,6 +187,14 @@ function commitSnapshot(snapshot: RoomSnapshot): void {
       boardScene.setTargetMode('festival', eligibleFestivalCells(snapshot.game, myId));
     } else if (isMyTurn && snapshot.game.phase === 'awaitAirport') {
       boardScene.setTargetMode('airport');
+    } else if (isMyTurn && snapshot.game.phase === 'awaitDemolish' && myId) {
+      boardScene.setTargetMode('demolish', eligibleDemolishCells(snapshot.game, myId));
+    } else if (isMyTurn && snapshot.game.phase === 'awaitBlackout' && myId) {
+      boardScene.setTargetMode('blackout', eligibleBlackoutCells(snapshot.game, myId));
+    } else if (isMyTurn && snapshot.game.phase === 'awaitForcedGift' && myId) {
+      boardScene.setTargetMode('forcedGift', ownedBy(snapshot.game, myId));
+    } else if (isMyTurn && snapshot.game.phase === 'awaitForcedSell' && myId) {
+      boardScene.setTargetMode('forcedSell', ownedBy(snapshot.game, myId));
     } else {
       boardScene.setTargetMode(null);
     }
@@ -168,6 +235,7 @@ const pacing = new PacingController(
   boardScene,
   sound,
   fx,
+  pixelFx,
   commitSnapshot,
   (workingGame) => {
     workingGameOverlay = workingGame;
@@ -268,7 +336,11 @@ function renderHoverTip(): void {
   const band = cell.group ? GROUP_COLORS[cell.group] : cell.type === 'beach' ? '#0284c7' : '#7a6652';
   const detail = isOwnable(cell.index)
     ? owner
-      ? `<span style="color:${esc(owner.color)};font-weight:800;">${esc(owner.name)}</span> · Thuê: <b>${formatMoney(rentFor(game, cell.index))}</b>`
+      ? `<span style="color:${esc(owner.color)};font-weight:800;">${esc(owner.name)}</span> · ${
+          prop && prop.blackoutTurns > 0
+            ? `<b style="color:#4f46e5;">⚡ Cúp điện (${prop.blackoutTurns}v)</b>`
+            : `Thuê: <b>${formatMoney(rentFor(game, cell.index))}</b>`
+        }`
       : `Giá mua: <b style="color:#0f766e;">${formatMoney(cell.price ?? 0)}</b>`
     : esc(cell.sub ?? '');
 
@@ -389,6 +461,16 @@ document.addEventListener('click', (e) => {
   if (!(target instanceof Element)) return;
   if (target.closest('.btn:not(:disabled), .btn-icon, .token-card:not(:disabled), .react-btn, .emote-btn, .quick-chip, .react-text-btn')) {
     sound.playUiClick();
+    if (!store.state.ultraLight && target.closest('[data-buy-level], [data-upgrade-level], [data-game-act="roll"]')) {
+      const meEvt = e as MouseEvent;
+      pixelFx.spawn('impacts/hit-spark', {
+        anchor: { kind: 'screen', x: meEvt.clientX, y: meEvt.clientY },
+        scale: 0.72,
+        speed: 1.9,
+        maxDuration: 0.35,
+        decorative: true,
+      });
+    }
   }
   if (!store.state.openPopover) return;
   if (
@@ -499,6 +581,7 @@ window.addEventListener('beforeunload', () => {
   window.clearInterval(clockTimer);
   window.removeEventListener('keydown', onKeyDown);
   pacing.reset();
+  pixelFx.dispose();
   fx.dispose();
   sound.dispose();
   boardScene.dispose();

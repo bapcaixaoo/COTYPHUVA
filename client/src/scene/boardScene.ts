@@ -35,6 +35,7 @@ const MODEL_PATHS = {
   house4: '/assets/kenney/suburban/building-type-d.glb',
   hotel: '/assets/kenney/commercial/building-skyscraper-a.glb',
   hotelLuxury: '/assets/kenney/commercial/building-skyscraper-c.glb',
+  hotelAlt: '/assets/kenney/commercial/building-skyscraper-d.glb',
   landmarkA: '/assets/kenney/commercial/building-skyscraper-e.glb',
   landmarkB: '/assets/kenney/commercial/building-a.glb',
   parasolA: '/assets/kenney/commercial/detail-parasol-a.glb',
@@ -158,8 +159,19 @@ interface RippleItem {
   durationMs: number;
 }
 
+export type TargetMode = null | 'festival' | 'airport' | 'demolish' | 'blackout' | 'forcedGift' | 'forcedSell';
+
 interface PopAnim {
   group: THREE.Object3D;
+  startTime: number;
+  durationMs: number;
+}
+
+interface TileShakeAnim {
+  cellIndex: number;
+  group: THREE.Object3D;
+  baseX: number;
+  baseZ: number;
   startTime: number;
   durationMs: number;
 }
@@ -282,12 +294,16 @@ export class BoardScene {
 
   private readonly tileLayouts: TileLayout[] = [];
   private readonly tilePickMeshes: THREE.Mesh[] = [];
-  private readonly ownerStrips = new Map<number, { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>();
-  private readonly ownerFlags = new Map<number, { group: THREE.Group; mat: THREE.MeshStandardMaterial }>();
+  private readonly ownerPads = new Map<
+    number,
+    { group: THREE.Group; mat: THREE.MeshBasicMaterial; padMat: THREE.MeshBasicMaterial }
+  >();
   private readonly festivalRings = new Map<number, THREE.Mesh>();
   private readonly mortgageOverlays = new Map<number, THREE.Mesh>();
   private readonly targetHighlights = new Map<number, THREE.Mesh>();
   private readonly buildingGroups = new Map<number, { key: string; group: THREE.Group }>();
+  private readonly tintedMatCache = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly badgeMatCache = new Map<string, THREE.SpriteMaterial>();
   private readonly tokens = new Map<string, TokenVisual>();
 
   private readonly outerWorldGroup = new THREE.Group();
@@ -317,6 +333,7 @@ export class BoardScene {
   private readonly sharedMats: THREE.Material[] = [];
   private readonly ripplePool: RippleItem[] = [];
   private readonly popAnims: PopAnim[] = [];
+  private readonly tileShakeAnims: TileShakeAnim[] = [];
 
   private ultraLight: boolean;
   private lobbyMode = true;
@@ -335,7 +352,7 @@ export class BoardScene {
   private turnFocusAnim: TurnFocusAnim | null = null;
   private jailSlamStart: number | null = null;
   private airportPulseStart: number | null = null;
-  private targetMode: null | 'festival' | 'airport' = null;
+  private targetMode: TargetMode = null;
   private targetAllowed = new Set<number>();
   private disposed = false;
   private assetsReady = false;
@@ -345,10 +362,12 @@ export class BoardScene {
   private readonly fallbackHotelGeo: THREE.BoxGeometry;
   private readonly fallbackHouseMat: THREE.MeshStandardMaterial;
   private readonly fallbackHotelMat: THREE.MeshStandardMaterial;
-  private readonly ownerBarGeo: THREE.BoxGeometry;
-  private readonly flagPoleGeo: THREE.CylinderGeometry;
-  private readonly flagPoleMat: THREE.MeshStandardMaterial;
-  private readonly flagClothGeo: THREE.ConeGeometry;
+  private readonly ownerLotPadGeo: THREE.PlaneGeometry;
+  private readonly ownerFrameHGeo: THREE.BoxGeometry;
+  private readonly ownerFrameVGeo: THREE.BoxGeometry;
+  private readonly plinthGeo: THREE.BoxGeometry;
+  private readonly hotelPlinthGeo: THREE.BoxGeometry;
+  private readonly goldTrimMat: THREE.MeshStandardMaterial;
   private readonly mortgageMat: THREE.MeshBasicMaterial;
   private readonly tokenRingGeo: THREE.RingGeometry;
   private readonly rippleGeo: THREE.RingGeometry;
@@ -356,6 +375,11 @@ export class BoardScene {
   private readonly festivalRingMat: THREE.MeshBasicMaterial;
   private readonly targetMatFestival: THREE.MeshBasicMaterial;
   private readonly targetMatAirport: THREE.MeshBasicMaterial;
+  private readonly targetMatDemolish: THREE.MeshBasicMaterial;
+  private readonly targetMatBlackout: THREE.MeshBasicMaterial;
+  private readonly targetMatForcedGift: THREE.MeshBasicMaterial;
+  private readonly targetMatForcedSell: THREE.MeshBasicMaterial;
+  private readonly maxAniso: number;
 
   constructor(
     private readonly container: HTMLElement,
@@ -387,6 +411,7 @@ export class BoardScene {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = !initialUltraLight;
+    this.maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4);
     container.appendChild(this.renderer.domElement);
 
     const skyLoader = new THREE.TextureLoader();
@@ -446,15 +471,23 @@ export class BoardScene {
     this.scene.add(fillLight);
 
     // Geometry dùng chung
-    this.fallbackHouseGeo = new THREE.BoxGeometry(0.18, 0.16, 0.18);
-    this.fallbackHotelGeo = new THREE.BoxGeometry(0.32, 0.28, 0.24);
+    this.fallbackHouseGeo = new THREE.BoxGeometry(0.46, 0.36, 0.46);
+    this.fallbackHotelGeo = new THREE.BoxGeometry(0.62, 0.72, 0.56);
     this.fallbackHouseMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.55 });
     this.fallbackHotelMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 });
-    this.ownerBarGeo = new THREE.BoxGeometry(TILE_W - 0.1, 0.065, 0.18);
-    this.flagPoleGeo = new THREE.CylinderGeometry(0.02, 0.024, 0.56, 8);
-    this.flagPoleMat = new THREE.MeshStandardMaterial({ color: '#473628', roughness: 0.7 });
-    this.flagClothGeo = new THREE.ConeGeometry(0.13, 0.26, 4);
-    this.flagClothGeo.rotateZ(-Math.PI / 2);
+    this.ownerLotPadGeo = new THREE.PlaneGeometry(TILE_W - 0.14, 0.92);
+    this.ownerLotPadGeo.rotateX(-Math.PI / 2);
+    this.ownerFrameHGeo = new THREE.BoxGeometry(TILE_W - 0.05, 0.032, 0.065);
+    this.ownerFrameVGeo = new THREE.BoxGeometry(0.065, 0.032, TILE_D - 0.05);
+    this.plinthGeo = new THREE.BoxGeometry(0.76, 0.055, 0.76);
+    this.hotelPlinthGeo = new THREE.BoxGeometry(0.92, 0.075, 0.92);
+    this.goldTrimMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#d97706',
+      emissiveIntensity: 0.25,
+      roughness: 0.35,
+      metalness: 0.35,
+    });
 
     this.mortgageMat = new THREE.MeshBasicMaterial({
       color: '#475569',
@@ -462,11 +495,11 @@ export class BoardScene {
       opacity: 0.52,
       depthWrite: false,
     });
-    this.tokenRingGeo = new THREE.RingGeometry(0.28, 0.41, 24);
+    this.tokenRingGeo = new THREE.RingGeometry(0.24, 0.35, 24);
     this.tokenRingGeo.rotateX(-Math.PI / 2);
     this.rippleGeo = new THREE.RingGeometry(0.24, 0.4, 32);
     this.rippleGeo.rotateX(-Math.PI / 2);
-    this.festivalRingGeo = new THREE.RingGeometry(0.54, 0.68, 32);
+    this.festivalRingGeo = new THREE.RingGeometry(0.48, 0.62, 32);
     this.festivalRingGeo.rotateX(-Math.PI / 2);
     this.festivalRingMat = new THREE.MeshBasicMaterial({
       color: '#facc15',
@@ -483,16 +516,42 @@ export class BoardScene {
     this.targetMatAirport = new THREE.MeshBasicMaterial({
       color: '#0ea5e9',
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.44,
+      depthWrite: false,
+    });
+    this.targetMatDemolish = new THREE.MeshBasicMaterial({
+      color: '#dc2626',
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    this.targetMatBlackout = new THREE.MeshBasicMaterial({
+      color: '#4f46e5',
+      transparent: true,
+      opacity: 0.54,
+      depthWrite: false,
+    });
+    this.targetMatForcedGift = new THREE.MeshBasicMaterial({
+      color: '#9333ea',
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+    });
+    this.targetMatForcedSell = new THREE.MeshBasicMaterial({
+      color: '#ea580c',
+      transparent: true,
+      opacity: 0.54,
       depthWrite: false,
     });
 
     this.sharedGeos.push(
       this.fallbackHouseGeo,
       this.fallbackHotelGeo,
-      this.ownerBarGeo,
-      this.flagPoleGeo,
-      this.flagClothGeo,
+      this.ownerLotPadGeo,
+      this.ownerFrameHGeo,
+      this.ownerFrameVGeo,
+      this.plinthGeo,
+      this.hotelPlinthGeo,
       this.tokenRingGeo,
       this.rippleGeo,
       this.festivalRingGeo,
@@ -500,11 +559,15 @@ export class BoardScene {
     this.sharedMats.push(
       this.fallbackHouseMat,
       this.fallbackHotelMat,
-      this.flagPoleMat,
+      this.goldTrimMat,
       this.mortgageMat,
       this.festivalRingMat,
       this.targetMatFestival,
       this.targetMatAirport,
+      this.targetMatDemolish,
+      this.targetMatBlackout,
+      this.targetMatForcedGift,
+      this.targetMatForcedSell,
     );
 
     for (let i = 0; i < 4; i++) {
@@ -976,7 +1039,7 @@ export class BoardScene {
       tileGroup.add(body);
       this.tilePickMeshes.push(body);
 
-      const topTex = this.textures.createTileTexture(BOARD[i], this.ultraLight ? 1 : 8);
+      const topTex = this.textures.createTileTexture(BOARD[i], this.ultraLight ? 2 : this.maxAniso);
       const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.66, metalness: 0.01 });
       this.sharedMats.push(topMat);
 
@@ -987,39 +1050,44 @@ export class BoardScene {
       tileGroup.add(topMesh);
       this.tilePickMeshes.push(topMesh);
 
-      // Lớp highlight chọn ô (Lễ Hội / Sân Bay)
+      // Lớp highlight chọn ô (Lễ Hội / Sân Bay / Phá nhà / Cúp điện / Tặng / Bán)
       const tMesh = new THREE.Mesh(layout.isCorner ? targetCornerGeo : mortgageRegularGeo, this.targetMatAirport);
-      tMesh.position.y = SURFACE_Y + 0.022;
+      tMesh.position.y = SURFACE_Y + 0.024;
       tMesh.visible = false;
       tileGroup.add(tMesh);
       this.targetHighlights.set(i, tMesh);
 
       if (isOwnable(i)) {
-        const stripMat = new THREE.MeshBasicMaterial({ color: '#94a3b8' });
-        this.sharedMats.push(stripMat);
-        const strip = new THREE.Mesh(this.ownerBarGeo, stripMat);
-        strip.position.set(0, SURFACE_Y + 0.024, TILE_D / 2 - 0.11);
-        strip.visible = false;
-        tileGroup.add(strip);
-        this.ownerStrips.set(i, { mesh: strip, mat: stripMat });
+        // Đế sân & khung viền sáng rõ theo màu chủ sở hữu (thay thế hoàn toàn cắm cờ)
+        const padGroup = new THREE.Group();
+        const frameMat = new THREE.MeshBasicMaterial({ color: '#94a3b8' });
+        const padMat = new THREE.MeshBasicMaterial({
+          color: '#94a3b8',
+          transparent: true,
+          opacity: 0.28,
+          depthWrite: false,
+        });
+        this.sharedMats.push(frameMat, padMat);
 
-        const flagGroup = new THREE.Group();
-        flagGroup.position.set(TILE_W / 2 - 0.18, SURFACE_Y, TILE_D / 2 - 0.22);
-        const pole = new THREE.Mesh(this.flagPoleGeo, this.flagPoleMat);
-        pole.position.y = 0.28;
-        pole.castShadow = true;
-        const flagMat = new THREE.MeshStandardMaterial({ color: '#ef4444', roughness: 0.45 });
-        this.sharedMats.push(flagMat);
-        const cloth = new THREE.Mesh(this.flagClothGeo, flagMat);
-        cloth.position.set(0.11, 0.45, 0);
-        cloth.castShadow = true;
-        flagGroup.add(pole, cloth);
-        flagGroup.visible = false;
-        tileGroup.add(flagGroup);
-        this.ownerFlags.set(i, { group: flagGroup, mat: flagMat });
+        const lotPad = new THREE.Mesh(this.ownerLotPadGeo, padMat);
+        lotPad.position.set(0, SURFACE_Y + 0.006, -0.14);
+
+        const topBar = new THREE.Mesh(this.ownerFrameHGeo, frameMat);
+        topBar.position.set(0, SURFACE_Y + 0.016, -TILE_D / 2 + 0.04);
+        const botBar = new THREE.Mesh(this.ownerFrameHGeo, frameMat);
+        botBar.position.set(0, SURFACE_Y + 0.016, TILE_D / 2 - 0.04);
+        const leftBar = new THREE.Mesh(this.ownerFrameVGeo, frameMat);
+        leftBar.position.set(-TILE_W / 2 + 0.04, SURFACE_Y + 0.016, 0);
+        const rightBar = new THREE.Mesh(this.ownerFrameVGeo, frameMat);
+        rightBar.position.set(TILE_W / 2 - 0.04, SURFACE_Y + 0.016, 0);
+
+        padGroup.add(lotPad, topBar, botBar, leftBar, rightBar);
+        padGroup.visible = false;
+        tileGroup.add(padGroup);
+        this.ownerPads.set(i, { group: padGroup, mat: frameMat, padMat });
 
         const festRing = new THREE.Mesh(this.festivalRingGeo, this.festivalRingMat);
-        festRing.position.y = SURFACE_Y + 0.032;
+        festRing.position.set(0, SURFACE_Y + 0.032, -0.14);
         festRing.visible = false;
         tileGroup.add(festRing);
         this.festivalRings.set(i, festRing);
@@ -1050,11 +1118,11 @@ export class BoardScene {
           const isRoad = key === 'roadStraight' || key === 'roadCrossing' || key === 'roadBend';
           const targetSize =
             key === 'fox' || key === 'duck' || key === 'panda' || key === 'penguin'
-              ? 0.72
+              ? 0.62
               : key === 'house1' || key === 'house2' || key === 'house3' || key === 'house4'
-                ? 0.34
-                : key === 'hotel' || key === 'hotelLuxury'
-                  ? 0.88
+                ? 0.84
+                : key === 'hotel' || key === 'hotelLuxury' || key === 'hotelAlt'
+                  ? 1.18
                   : isRoad
                     ? 1.02
                     : key === 'streetLight'
@@ -1127,15 +1195,13 @@ export class BoardScene {
   }
 
   private refreshTileTextures(): void {
-    const anisotropy = this.ultraLight ? 1 : 8;
+    const anisotropy = this.ultraLight ? 2 : this.maxAniso;
     for (let i = 0; i < BOARD_SIZE; i++) {
       const topMesh = this.tilePickMeshes[i * 2 + 1];
       if (!topMesh) continue;
       const mat = topMesh.material as THREE.MeshStandardMaterial;
-      const oldMap = mat.map;
-      mat.map = this.textures.createTileTexture(BOARD[i], anisotropy);
+      mat.map = this.textures.createTileTexture(BOARD[i], anisotropy, true);
       mat.needsUpdate = true;
-      oldMap?.dispose();
     }
     this.requestRender();
   }
@@ -1398,7 +1464,8 @@ export class BoardScene {
     const cos = Math.cos(l.rotY);
     const sin = Math.sin(l.rotY);
     let lx = 0;
-    let lz = l.isCorner ? 0.0 : 0.2;
+    // Đứng sát lề/vỉa hè ngoài (+lz = +0.70) để quân cờ KHÔNG BAO GIỜ xuyên qua căn nhà giữa ô
+    let lz = l.isCorner ? 0.0 : 0.7;
 
     if (cellIdx === JAIL_INDEX && inJail) {
       const jailOffsets: [number, number][] = [
@@ -1409,27 +1476,88 @@ export class BoardScene {
       ];
       [lx, lz] = jailOffsets[slotIndex % 4];
     } else if (totalOnCell > 1) {
-      const spread: [number, number][] =
-        totalOnCell === 2
-          ? [
-              [-0.28, 0.2],
-              [0.28, 0.2],
-            ]
-          : [
-              [-0.28, -0.1],
-              [0.28, -0.1],
-              [-0.28, 0.38],
-              [0.28, 0.38],
-            ];
-      [lx, lz] = spread[slotIndex % spread.length];
+      if (l.isCorner) {
+        const cornerSpread: [number, number][] = [
+          [-0.36, 0.18],
+          [0.36, 0.18],
+          [-0.36, -0.26],
+          [0.36, -0.26],
+        ];
+        [lx, lz] = cornerSpread[slotIndex % cornerSpread.length];
+      } else if (totalOnCell === 2) {
+        const spread: [number, number][] = [
+          [-0.34, 0.7],
+          [0.34, 0.7],
+        ];
+        [lx, lz] = spread[slotIndex % 2];
+      } else {
+        const spread: [number, number][] = [
+          [-0.36, 0.56],
+          [0.36, 0.56],
+          [-0.36, 0.8],
+          [0.36, 0.8],
+        ];
+        [lx, lz] = spread[slotIndex % spread.length];
+      }
     }
     return new THREE.Vector3(l.x + lx * cos + lz * sin, SURFACE_Y, l.z - lx * sin + lz * cos);
   }
 
-  private houseProtoFor(level: number, variantIdx: number): THREE.Group | undefined {
-    const keys: ModelKey[] = ['house1', 'house2', 'house3', 'house4'];
-    const k = keys[(Math.max(0, level - 1) + variantIdx) % keys.length];
-    return this.prototypes.get(k) ?? this.prototypes.get('house1');
+  private getWalkWaypoint(cellIdx: number): { x: number; z: number } {
+    const l = this.tileLayouts[cellIdx] ?? this.tileLayouts[0];
+    if (l.isCorner) return { x: l.x, z: l.z };
+    const lz = 0.7;
+    const sin = Math.sin(l.rotY);
+    const cos = Math.cos(l.rotY);
+    return { x: l.x + lz * sin, z: l.z + lz * cos };
+  }
+
+  private getTintedMaterial(
+    protoKey: string,
+    orig: THREE.Material,
+    ownerColor: string,
+    blackout: boolean,
+  ): THREE.MeshStandardMaterial {
+    const key = `${protoKey}|${orig.name}|${ownerColor}|${blackout ? 'dark' : 'lit'}`;
+    const hit = this.tintedMatCache.get(key);
+    if (hit) return hit;
+
+    const base = orig as THREE.MeshStandardMaterial;
+    const mat = base.clone();
+    if (blackout) {
+      mat.color.set('#334155');
+      mat.emissive.set('#0f172a');
+      mat.emissiveIntensity = 0;
+      mat.roughness = 0.88;
+    } else {
+      const tint = new THREE.Color(ownerColor);
+      mat.color.copy(tint).lerp(new THREE.Color('#ffffff'), 0.22);
+      mat.emissive.copy(tint);
+      mat.emissiveIntensity = 0.08;
+      mat.roughness = 0.52;
+    }
+    this.tintedMatCache.set(key, mat);
+    return mat;
+  }
+
+  private getBadgeSprite(label: string, bg: string, border: string, textColor = '#ffffff'): THREE.Sprite {
+    const key = `${label}|${bg}|${border}|${textColor}`;
+    let mat = this.badgeMatCache.get(key);
+    if (!mat) {
+      const tex = this.textures.createBadgeTexture(label, bg, border, textColor);
+      mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+      this.badgeMatCache.set(key, mat);
+    }
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(0.68, 0.255, 1);
+    return sp;
+  }
+
+  private houseProtoKeyFor(level: number): ModelKey {
+    if (level <= 1) return 'house1';
+    if (level === 2) return 'house2';
+    if (level === 3) return 'house3';
+    return 'house4';
   }
 
   syncState(state: GameState | null, opts?: { skipTokens?: boolean; skipDice?: boolean }): void {
@@ -1442,70 +1570,139 @@ export class BoardScene {
       this.jailCageGroup.visible = false;
       this.buildingLayer.clear();
       this.buildingGroups.clear();
-      for (const s of this.ownerStrips.values()) s.mesh.visible = false;
-      for (const f of this.ownerFlags.values()) f.group.visible = false;
+      for (const p of this.ownerPads.values()) p.group.visible = false;
       for (const r of this.festivalRings.values()) r.visible = false;
       for (const m of this.mortgageOverlays.values()) m.visible = false;
       this.requestRender();
       return;
     }
 
-    const hotelProto = this.prototypes.get('hotel');
-    const hotelLuxuryProto = this.prototypes.get('hotelLuxury') ?? hotelProto;
     let anyInJail = false;
 
     for (let i = 0; i < BOARD_SIZE; i++) {
       const p = state.props[i];
       if (!p) continue;
-      const strip = this.ownerStrips.get(i);
-      const flag = this.ownerFlags.get(i);
+      const ownerPad = this.ownerPads.get(i);
       const fest = this.festivalRings.get(i);
       const mort = this.mortgageOverlays.get(i);
-      if (strip && flag) {
+      const owner = p.owner ? state.players.find((pl) => pl.id === p.owner) : null;
+      const ownerColor = owner?.color ?? '#94a3b8';
+
+      if (ownerPad) {
         if (p.owner) {
-          const owner = state.players.find((pl) => pl.id === p.owner);
-          const color = owner?.color ?? '#94a3b8';
-          strip.mesh.visible = true;
-          strip.mat.color.set(color);
-          flag.group.visible = !p.mortgaged;
-          flag.mat.color.set(color);
+          ownerPad.group.visible = true;
+          const dark = p.blackoutTurns > 0;
+          ownerPad.mat.color.set(dark ? '#334155' : ownerColor);
+          ownerPad.padMat.color.set(dark ? '#0f172a' : ownerColor);
+          ownerPad.padMat.opacity = dark ? 0.42 : p.houses === 0 ? 0.34 : 0.24;
         } else {
-          strip.mesh.visible = false;
-          flag.group.visible = false;
+          ownerPad.group.visible = false;
         }
       }
       if (fest) fest.visible = Boolean(p.festival && !p.mortgaged);
       if (mort) mort.visible = p.mortgaged;
 
-      const bKey = `${p.houses}|${this.assetsReady ? 'g' : 'f'}`;
+      const isBlackout = p.blackoutTurns > 0;
+      const bKey = `${p.owner ?? ''}|${ownerColor}|${p.houses}|${p.blackoutTurns}|${this.assetsReady ? 'g' : 'f'}`;
       const existing = this.buildingGroups.get(i);
       if (!existing || existing.key !== bKey) {
         if (existing) this.buildingLayer.remove(existing.group);
-        if (p.houses > 0) {
+        if (p.owner && (p.houses > 0 || isBlackout)) {
           const layout = this.tileLayouts[i];
           const grp = new THREE.Group();
           grp.position.set(layout.x, SURFACE_Y, layout.z);
           grp.rotation.y = layout.rotY;
 
-          if (p.houses === 5) {
-            const chosenHotel = i >= 22 ? hotelLuxuryProto : hotelProto;
-            const hMesh = chosenHotel
-              ? chosenHotel.clone(true)
-              : new THREE.Mesh(this.fallbackHotelGeo, this.fallbackHotelMat);
-            hMesh.position.set(0, chosenHotel ? 0 : 0.14, -TILE_D / 2 + 0.28);
-            grp.add(hMesh);
-          } else {
-            const spacing = 0.24;
-            const startX = -((p.houses - 1) * spacing) / 2;
-            for (let k = 0; k < p.houses; k++) {
-              const proto = this.houseProtoFor(p.houses, k);
+          const lotZ = -0.14;
+          let badgeY = 0.56;
+
+          if (p.houses > 0) {
+            const isHotel = p.houses === 5;
+            const protoKey: ModelKey = isHotel
+              ? i >= 22
+                ? 'hotelLuxury'
+                : 'hotelAlt'
+              : this.houseProtoKeyFor(p.houses);
+            const proto =
+              this.prototypes.get(protoKey) ??
+              (isHotel ? this.prototypes.get('hotel') : this.prototypes.get('house1'));
+
+            // Bệ nền nhuộm màu chủ sở hữu (nhìn từ trên cao cũng phân biệt rõ chủ nhà)
+            const plinthMat = this.getTintedMaterial(
+              isHotel ? 'plinth-hotel' : 'plinth',
+              isHotel ? this.goldTrimMat : this.fallbackHouseMat,
+              ownerColor,
+              isBlackout,
+            );
+            const plinth = new THREE.Mesh(isHotel ? this.hotelPlinthGeo : this.plinthGeo, plinthMat);
+            plinth.position.set(0, isHotel ? 0.038 : 0.028, lotZ);
+            plinth.receiveShadow = true;
+            grp.add(plinth);
+
+            if (isHotel) {
+              const scale = 1.08;
               const hMesh = proto
                 ? proto.clone(true)
-                : new THREE.Mesh(this.fallbackHouseGeo, this.fallbackHouseMat);
-              hMesh.position.set(startX + k * spacing, proto ? 0 : 0.08, -TILE_D / 2 + 0.26);
+                : new THREE.Mesh(this.fallbackHotelGeo, plinthMat);
+              if (proto) {
+                hMesh.traverse((obj) => {
+                  if ((obj as THREE.Mesh).isMesh) {
+                    const m = obj as THREE.Mesh;
+                    if (!Array.isArray(m.material)) {
+                      m.material = this.getTintedMaterial(protoKey, m.material, ownerColor, isBlackout);
+                    }
+                  }
+                });
+                hMesh.scale.setScalar(scale);
+              }
+              hMesh.position.set(0, proto ? 0.068 : 0.42, lotZ);
               grp.add(hMesh);
+              badgeY = 1.56;
+            } else {
+              // 1 căn nhà duy nhất chính giữa ô, kích thước lớn dần rõ rệt Lv1 -> Lv4
+              const levelScale = [0.5, 0.66, 0.83, 1.0][Math.max(0, Math.min(3, p.houses - 1))];
+              const hMesh = proto
+                ? proto.clone(true)
+                : new THREE.Mesh(this.fallbackHouseGeo, plinthMat);
+              if (proto) {
+                hMesh.traverse((obj) => {
+                  if ((obj as THREE.Mesh).isMesh) {
+                    const m = obj as THREE.Mesh;
+                    if (!Array.isArray(m.material)) {
+                      m.material = this.getTintedMaterial(protoKey, m.material, ownerColor, isBlackout);
+                    }
+                  }
+                });
+              }
+              hMesh.scale.setScalar(levelScale);
+              hMesh.position.set(0, proto ? 0.052 : 0.2 * levelScale, lotZ);
+              grp.add(hMesh);
+              badgeY = 0.28 + levelScale * 0.72;
             }
+
+            // Huy hiệu cấp nhà gọn gàng mang màu chủ sở hữu
+            const starLabel = isHotel ? '🏨 KS' : '★'.repeat(p.houses);
+            const lvlSprite = this.getBadgeSprite(
+              starLabel,
+              isBlackout ? '#334155' : isHotel ? '#b45309' : ownerColor,
+              isHotel ? '#fef08a' : '#2d2016',
+            );
+            lvlSprite.position.set(0, badgeY, lotZ);
+            grp.add(lvlSprite);
           }
+
+          if (isBlackout) {
+            const zSprite = this.getBadgeSprite(
+              `⚡ ${p.blackoutTurns}`,
+              '#312e81',
+              '#a5b4fc',
+              '#fde047',
+            );
+            zSprite.scale.set(0.62, 0.24, 1);
+            zSprite.position.set(0, badgeY + (p.houses > 0 ? 0.28 : 0.06), lotZ);
+            grp.add(zSprite);
+          }
+
           this.buildingLayer.add(grp);
           this.buildingGroups.set(i, { key: bKey, group: grp });
         } else {
@@ -1593,15 +1790,42 @@ export class BoardScene {
     this.requestRender();
   }
 
-  setTargetMode(mode: null | 'festival' | 'airport', allowedCells?: number[]): void {
+  setTargetMode(mode: TargetMode, allowedCells?: number[]): void {
     this.targetMode = mode;
     this.targetAllowed = new Set(allowedCells ?? []);
-    const mat = mode === 'festival' ? this.targetMatFestival : this.targetMatAirport;
+    const mat =
+      mode === 'festival'
+        ? this.targetMatFestival
+        : mode === 'demolish'
+          ? this.targetMatDemolish
+          : mode === 'blackout'
+            ? this.targetMatBlackout
+            : mode === 'forcedGift'
+              ? this.targetMatForcedGift
+              : mode === 'forcedSell'
+                ? this.targetMatForcedSell
+                : this.targetMatAirport;
     for (const [idx, mesh] of this.targetHighlights) {
       const active = mode !== null && (mode === 'airport' ? idx !== AIRPORT_INDEX : this.targetAllowed.has(idx));
       mesh.visible = active;
       if (active) mesh.material = mat;
     }
+    this.requestRender();
+  }
+
+  triggerTileShake(cellIndex: number, durationMs = 620): void {
+    if (this.ultraLight) return;
+    const grp = this.buildingGroups.get(cellIndex)?.group;
+    const l = this.tileLayouts[cellIndex];
+    if (!grp || !l) return;
+    this.tileShakeAnims.push({
+      cellIndex,
+      group: grp,
+      baseX: l.x,
+      baseZ: l.z,
+      startTime: performance.now(),
+      durationMs,
+    });
     this.requestRender();
   }
 
@@ -1888,12 +2112,9 @@ export class BoardScene {
   triggerBuildingPop(cellIndex: number): void {
     if (this.ultraLight) return;
     const grp = this.buildingGroups.get(cellIndex)?.group;
-    const flag = this.ownerFlags.get(cellIndex)?.group;
-    for (const target of [grp, flag]) {
-      if (target && target.visible) {
-        target.scale.setScalar(0.08);
-        this.popAnims.push({ group: target, startTime: performance.now(), durationMs: 460 });
-      }
+    if (grp && grp.visible) {
+      grp.scale.setScalar(0.12);
+      this.popAnims.push({ group: grp, startTime: performance.now(), durationMs: 480 });
     }
     this.requestRender();
   }
@@ -1923,6 +2144,7 @@ export class BoardScene {
   setUltraLight(on: boolean): void {
     this.ultraLight = on;
     this.renderer.setPixelRatio(on ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.textures.setAnisotropy(on ? 2 : this.maxAniso);
     this.renderer.shadowMap.enabled = !on;
     this.renderer.shadowMap.needsUpdate = !on;
     this.dirLight.castShadow = !on;
@@ -2111,8 +2333,8 @@ export class BoardScene {
           }
         }
         const localT = segFloat - segIdx;
-        const p1 = this.tileLayouts[fromIdx];
-        const p2 = this.tileLayouts[toIdx];
+        const p1 = this.getWalkWaypoint(fromIdx);
+        const p2 = this.getWalkWaypoint(toIdx);
         tv.group.position.x = p1.x + (p2.x - p1.x) * localT;
         tv.group.position.z = p1.z + (p2.z - p1.z) * localT;
         const hop = Math.sin(localT * Math.PI);
@@ -2149,6 +2371,21 @@ export class BoardScene {
       animating = true;
       const s = 1 + Math.pow(2, -9 * t) * Math.sin((t * 10 - 0.75) * ((2 * Math.PI) / 3)) * 0.9;
       p.group.scale.setScalar(Math.max(0.05, s));
+    }
+
+    for (let i = this.tileShakeAnims.length - 1; i >= 0; i--) {
+      const sh = this.tileShakeAnims[i];
+      const t = (now - sh.startTime) / sh.durationMs;
+      if (t >= 1) {
+        sh.group.position.x = sh.baseX;
+        sh.group.position.z = sh.baseZ;
+        this.tileShakeAnims.splice(i, 1);
+        continue;
+      }
+      animating = true;
+      const amp = (1 - t) * 0.14;
+      sh.group.position.x = sh.baseX + Math.sin(t * Math.PI * 12) * amp;
+      sh.group.position.z = sh.baseZ + Math.cos(t * Math.PI * 10) * amp * 0.7;
     }
 
     if (this.turnFocusAnim) {
@@ -2296,6 +2533,10 @@ export class BoardScene {
     const geoSet = new Set<THREE.BufferGeometry>(this.sharedGeos);
     const matSet = new Set<THREE.Material>(this.sharedMats);
     for (const tv of this.tokens.values()) matSet.add(tv.ringMat);
+    for (const tm of this.tintedMatCache.values()) matSet.add(tm);
+    for (const bm of this.badgeMatCache.values()) matSet.add(bm);
+    this.tintedMatCache.clear();
+    this.badgeMatCache.clear();
 
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {

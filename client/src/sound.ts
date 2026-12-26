@@ -29,7 +29,14 @@ export type SoundKey =
   | 'airport_takeoff'
   | 'festival_firework'
   | 'start_gift'
-  | 'near_win';
+  | 'near_win'
+  | 'demolish_crash'
+  | 'blackout_zap'
+  | 'blackout_restore'
+  | 'gift_chime'
+  | 'forced_gift'
+  | 'sell_cash'
+  | 'forced_sell';
 
 export type VoiceKey = 'vo_ready' | 'vo_go' | 'vo_level_up' | 'vo_you_win' | 'vo_game_over' | 'vo_congrats' | 'vo_hurry';
 
@@ -67,6 +74,13 @@ const SOUND_WEIGHT: Record<SoundKey, number> = {
   festival_firework: 0.68,
   start_gift: 0.72,
   near_win: 0.66,
+  demolish_crash: 0.82,
+  blackout_zap: 0.78,
+  blackout_restore: 0.7,
+  gift_chime: 0.76,
+  forced_gift: 0.78,
+  sell_cash: 0.78,
+  forced_sell: 0.82,
 };
 
 const THROTTLE_MS: Partial<Record<SoundKey, number>> = {
@@ -321,6 +335,23 @@ export class SoundManager {
       } else if (key === 'card_flip') tone(440, 660, 0.09, 'triangle', 0, 0.45);
       else if (key === 'doubles_zap') tone(660, 990, 0.12, 'sine', 0, 0.5);
       else if (key === 'teleport_whoosh') tone(320, 820, 0.18, 'sine', 0, 0.5);
+      else if (key === 'demolish_crash') tone(140, 52, 0.34, 'sawtooth', 0, 0.75);
+      else if (key === 'blackout_zap') {
+        tone(520, 110, 0.18, 'square', 0, 0.55);
+        tone(180, 75, 0.24, 'sawtooth', 0.08, 0.45);
+      } else if (key === 'blackout_restore') {
+        tone(340, 760, 0.2, 'sine', 0, 0.6);
+      } else if (key === 'gift_chime') {
+        tone(587, 587, 0.09, 'sine', 0, 0.55);
+        tone(880, 880, 0.16, 'sine', 0.08, 0.6);
+      } else if (key === 'forced_gift') {
+        tone(320, 190, 0.22, 'sawtooth', 0, 0.5);
+      } else if (key === 'sell_cash') {
+        tone(960, 960, 0.07, 'sine', 0, 0.55);
+        tone(1320, 1320, 0.13, 'sine', 0.06, 0.6);
+      } else if (key === 'forced_sell') {
+        tone(210, 95, 0.28, 'triangle', 0, 0.7);
+      }
     } catch {
       // bỏ qua
     }
@@ -494,6 +525,39 @@ export class SoundManager {
     this.play('coin_big', 1.0);
     window.setTimeout(() => this.play('build_hotel', 0.88, 1.08), 180);
     window.setTimeout(() => this.playVoice(didIWin ? 'vo_you_win' : 'vo_game_over', true), 260);
+  }
+
+  playDemolish(): void {
+    this.play('demolish_crash', 0.95);
+    window.setTimeout(() => this.play('build_hammer', 0.75, 0.82), 140);
+  }
+
+  playBlackout(): void {
+    this.play('blackout_zap', 0.95);
+    window.setTimeout(() => this.play('doubles_zap', 0.6, 0.78), 120);
+  }
+
+  playBlackoutRestore(): void {
+    this.play('blackout_restore', 0.9);
+  }
+
+  playGift(forced: boolean): void {
+    if (forced) {
+      this.play('forced_gift', 0.95);
+      window.setTimeout(() => this.play('money_loss', 0.65, 0.92), 120);
+    } else {
+      this.play('gift_chime', 0.95);
+      window.setTimeout(() => this.play('coin_gain', 0.65, 1.08), 90);
+    }
+  }
+
+  playSellCash(): void {
+    this.play('sell_cash', 0.95);
+  }
+
+  playForcedSell(): void {
+    this.play('forced_sell', 0.95);
+    window.setTimeout(() => this.play('demolish_crash', 0.65, 0.9), 110);
   }
 
   dispose(): void {

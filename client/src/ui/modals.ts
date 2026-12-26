@@ -94,6 +94,7 @@ export class ModalsView {
               <span class="muted">• Mua đất trống có thể <b>xây kèm 1–3 nhà ngay</b> (không cần đủ bộ màu).</span>
               <span class="muted">• Vào lại đất của mình để nâng tiếp lên <b>4 nhà & Khách Sạn (cấp 5)</b>.</span>
               <span class="muted">• 4 ô góc: <b>Bắt Đầu</b> (Mở Quà), <b>Nhà Tù</b>, <b>Lễ Hội</b> (×2 thuê), <b>Sân Bay</b> (bay ô bất kỳ).</span>
+              <span class="muted">• <b>6 tương tác nhà đất:</b> Phá nhà (-1 cấp), Cúp điện 3 vòng (miễn thuê), Tặng / Buộc tặng nhà, Bán nhà (hạ cấp 60% / bán đứt 65%, cứu phá sản), Buộc bán giải tỏa (60%).</span>
               <span class="muted">• <b>3 cách thắng ngay:</b> 🎨 Độc quyền 3 nhóm màu · 🏨 6 Khách Sạn · 🏖️ 4 Bãi Biển.</span>
               <span class="muted">• <b>Tự động chuyển lượt</b> sau khi xử lý xong ô đích (không cần bấm kết thúc lượt).</span>
             </div>

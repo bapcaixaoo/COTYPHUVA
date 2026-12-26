@@ -5,6 +5,7 @@ import {
   applyAction,
   createGame,
   endByTime,
+  isTargetSelectPhase,
   tick,
   timeoutAction,
   type NewPlayer,
@@ -29,6 +30,7 @@ import {
 import {
   DEFAULT_OPTIONS,
   PLAYER_COLORS,
+  TARGET_SELECT_SECONDS,
   TOKENS,
   type Action,
   type GameEvent,
@@ -613,52 +615,75 @@ export class RoomManager {
           break;
         case 'move':
           hasAnim = true;
-          if (ev.mode === 'walk') est += Math.abs(ev.steps) * 250 + 900 + (ev.passedGo ? 500 : 0);
-          else est += 1100;
+          if (ev.mode === 'walk') est += Math.abs(ev.steps) * 250 + 950 + (ev.passedGo ? 500 : 0);
+          else est += 1150;
           break;
         case 'card':
           hasAnim = true;
-          est += 1300;
+          est += 4600;
           break;
         case 'corner':
           hasAnim = true;
-          est += 1200;
+          est += 1400;
+          break;
+        case 'demolish':
+        case 'blackoutSet':
+        case 'blackoutSkipRent':
+        case 'giftProperty':
+        case 'sellProperty':
+          hasAnim = true;
+          est += 1800;
           break;
         case 'buy':
         case 'build':
         case 'festivalSet':
           hasAnim = true;
-          est += 450;
+          est += 600;
           break;
         case 'money':
           hasAnim = true;
-          est += 320;
+          est += 380;
           break;
         case 'nearWin':
           hasAnim = true;
-          est += 750;
+          est += 900;
           break;
         case 'turnChange':
           hasAnim = true;
-          est += 1100;
+          est += 1200;
           break;
         default:
           break;
       }
     }
     if (!hasAnim) return 0;
-    // Giới hạn an toàn 8–10 giây để phòng không bao giờ bị treo nếu client rớt mạng
-    return Math.min(10_000, Math.max(2_500, est + 2_000));
+    // Giới hạn an toàn 16 giây để người chơi đủ thời gian đọc thẻ Cơ Hội/Khí Vận nhưng phòng không bao giờ bị treo
+    return Math.min(16_000, Math.max(2_800, est + 2_000));
   }
 
   private resetTurnDeadline(room: RoomInternal, now: number) {
     const g = room.game;
-    if (!g || g.phase === 'gameOver' || g.options.turnSeconds <= 0) {
+    if (!g || g.phase === 'gameOver') {
       if (g) g.turnDeadline = null;
       return;
     }
     const actor = actorId(g);
-    g.turnDeadline = actor ? now + g.options.turnSeconds * 1000 : null;
+    if (!actor) {
+      g.turnDeadline = null;
+      return;
+    }
+    if (isTargetSelectPhase(g.phase)) {
+      g.turnDurationSec = TARGET_SELECT_SECONDS;
+      g.turnDeadline = now + TARGET_SELECT_SECONDS * 1000;
+      return;
+    }
+    if (g.options.turnSeconds <= 0) {
+      g.turnDurationSec = 0;
+      g.turnDeadline = null;
+      return;
+    }
+    g.turnDurationSec = g.options.turnSeconds;
+    g.turnDeadline = now + g.options.turnSeconds * 1000;
   }
 
   private finalizeGameIfOver(room: RoomInternal) {
@@ -792,7 +817,7 @@ export class RoomManager {
     if (g.turnDeadline && now >= g.turnDeadline) {
       const actor = actorId(g);
       if (!actor) return;
-      const auto = timeoutAction(g, actor);
+      const auto = timeoutAction(g, actor, (n) => crypto.randomInt(Math.max(1, n)));
       if (auto) {
         const res = this.applyGameAction(room, actor, auto, now);
         if (!res.ok) this.resetTurnDeadline(room, now);

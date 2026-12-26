@@ -34,6 +34,8 @@ export interface CardBanner {
   text: string;
   playerName: string;
   flipped: boolean;
+  durationMs: number;
+  startedAt: number;
 }
 
 export interface TurnBanner {
@@ -44,7 +46,20 @@ export interface TurnBanner {
 }
 
 export interface CornerBanner {
-  kind: 'startGift' | 'jail' | 'festival' | 'airport' | 'nearWin' | 'rentFree';
+  kind:
+    | 'startGift'
+    | 'jail'
+    | 'festival'
+    | 'airport'
+    | 'nearWin'
+    | 'rentFree'
+    | 'demolish'
+    | 'blackout'
+    | 'blackoutFree'
+    | 'gift'
+    | 'forcedGift'
+    | 'sell'
+    | 'forcedSell';
   title: string;
   subtitle: string;
 }
@@ -226,6 +241,7 @@ let toastSeq = 0;
 let bubbleSeq = 0;
 let cardTimer: number | null = null;
 let cardFlipTimer: number | null = null;
+let cardResolve: (() => void) | null = null;
 let turnBannerTimer: number | null = null;
 let cornerBannerTimer: number | null = null;
 const listeners = new Set<Listener>();
@@ -374,10 +390,15 @@ export const store = {
     }, ms);
   },
 
-  showCardBanner(banner: { deck: DeckKind; text: string; playerName: string }, ms = 4400): void {
-    state.cardBanner = { ...banner, flipped: false };
+  showCardBanner(banner: { deck: DeckKind; text: string; playerName: string }, ms = 3600): Promise<void> {
     if (cardTimer !== null) window.clearTimeout(cardTimer);
     if (cardFlipTimer !== null) window.clearTimeout(cardFlipTimer);
+    if (cardResolve) {
+      const prev = cardResolve;
+      cardResolve = null;
+      prev();
+    }
+    state.cardBanner = { ...banner, flipped: false, durationMs: ms, startedAt: performance.now() };
     this.emit('banner');
     cardFlipTimer = window.setTimeout(() => {
       cardFlipTimer = null;
@@ -385,12 +406,35 @@ export const store = {
         state.cardBanner = { ...state.cardBanner, flipped: true };
         this.emit('banner');
       }
-    }, state.ultraLight ? 20 : 80);
-    cardTimer = window.setTimeout(() => {
+    }, state.ultraLight ? 20 : 100);
+    return new Promise((resolve) => {
+      cardResolve = resolve;
+      cardTimer = window.setTimeout(() => {
+        cardTimer = null;
+        state.cardBanner = null;
+        const done = cardResolve;
+        cardResolve = null;
+        this.emit('banner');
+        done?.();
+      }, ms);
+    });
+  },
+
+  dismissCardBanner(): void {
+    if (!state.cardBanner && !cardResolve) return;
+    if (cardTimer !== null) {
+      window.clearTimeout(cardTimer);
       cardTimer = null;
-      state.cardBanner = null;
-      this.emit('banner');
-    }, ms);
+    }
+    if (cardFlipTimer !== null) {
+      window.clearTimeout(cardFlipTimer);
+      cardFlipTimer = null;
+    }
+    state.cardBanner = null;
+    const done = cardResolve;
+    cardResolve = null;
+    this.emit('banner');
+    done?.();
   },
 
   showTurnBanner(banner: TurnBanner, ms = 720): void {

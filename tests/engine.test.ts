@@ -305,4 +305,123 @@ describe('engine 32-tile Vietnam', () => {
   it('mô phỏng 20 ván 4 người có đấu giá đảm bảo invariants', () => {
     for (let g = 0; g < 20; g++) simulate(4, { auction: true });
   });
+
+  it('6 cơ chế mới: Phá nhà, Cúp điện 3 vòng của chủ nhà, Tặng nhà, Buộc tặng, Bán đứt/Hạ cấp & Buộc bán', () => {
+    // 1) Phá nhà (Lv5 -> Lv4 giữ invariant, Lv1 -> Lv0)
+    const g1 = mkGame(2);
+    g1.state.current = 0;
+    const [a1, b1] = g1.state.players;
+    g1.state.props[3]!.owner = b1.id;
+    g1.state.props[3]!.houses = 5;
+    g1.state.hotelsLeft--;
+    g1.state.phase = 'awaitDemolish';
+    const rDem = applyAction(g1.state, a1.id, { type: 'chooseDemolish', cell: 3 }, fixedRng([]));
+    expect(rDem.ok).toBe(true);
+    expect(g1.state.props[3]!.houses).toBe(4);
+    expect(g1.state.hotelsLeft).toBe(MAX_HOTELS);
+    expect(g1.state.housesLeft).toBe(MAX_HOUSES - 4);
+    invariants(g1.state);
+
+    // 2) Cúp điện: chỉ trừ sau vòng lượt CỦA CHÍNH CHỦ NHÀ, miễn tiền thuê & không tốn thẻ rentFree
+    const g2 = mkGame(2);
+    g2.state.current = 0;
+    const [a2, b2] = g2.state.players;
+    g2.state.props[3]!.owner = b2.id;
+    g2.state.props[3]!.houses = 4;
+    g2.state.housesLeft -= 4;
+    g2.state.phase = 'awaitBlackout';
+    const rBlk = applyAction(g2.state, a2.id, { type: 'chooseBlackout', cell: 3 }, fixedRng([]));
+    expect(rBlk.ok).toBe(true);
+    expect(g2.state.props[3]!.blackoutTurns).toBe(3);
+    // Sau lượt của a2, b2 đến lượt -> blackoutTurns vẫn là 3 (vì chưa hết vòng của chủ nhà b2)
+    expect(g2.state.current).toBe(1);
+    expect(g2.state.props[3]!.blackoutTurns).toBe(3);
+    // b2 hết lượt -> trừ 1 còn 2
+    b2.position = 16;
+    applyAction(g2.state, b2.id, { type: 'roll' }, fixedRng([[0, 1]])); // -> 19 (Phan Thiết)
+    applyAction(g2.state, b2.id, { type: 'decline' }, fixedRng([]));
+    expect(g2.state.props[3]!.blackoutTurns).toBe(2);
+    // a2 đi vào ô 3 đang cúp điện -> miễn tiền thuê & không tốn rentFreeCards
+    a2.rentFreeCards = 1;
+    a2.position = 1;
+    const rRentSkip = applyAction(g2.state, a2.id, { type: 'roll' }, fixedRng([[0, 0]])); // -> 3
+    expect(rRentSkip.ok).toBe(true);
+    expect(a2.money).toBe(2000);
+    expect(a2.rentFreeCards).toBe(1);
+    expect(rRentSkip.events.some((e) => e.type === 'blackoutSkipRent')).toBe(true);
+    expect(rentFor(g2.state, 3)).toBe(0);
+
+    // 3) Tặng nhà chủ động -> tự tính điều kiện thắng (4 Bãi biển)
+    const g3 = mkGame(2);
+    g3.state.current = 0;
+    const [a3, b3] = g3.state.players;
+    g3.state.props[4]!.owner = b3.id;
+    g3.state.props[12]!.owner = b3.id;
+    g3.state.props[20]!.owner = b3.id;
+    g3.state.props[28]!.owner = a3.id;
+    const rGift = applyAction(g3.state, a3.id, { type: 'giftProperty', cell: 28, to: b3.id }, fixedRng([]));
+    expect(rGift.ok).toBe(true);
+    expect(g3.state.phase).toBe('gameOver');
+    expect(g3.state.winKind).toBe('beaches4');
+    expect(g3.state.winner).toBe(b3.id);
+
+    // 4) Buộc tặng nhà
+    const g4 = mkGame(2);
+    g4.state.current = 0;
+    const [a4, b4] = g4.state.players;
+    g4.state.props[1]!.owner = a4.id;
+    g4.state.props[1]!.houses = 2;
+    g4.state.housesLeft -= 2;
+    g4.state.phase = 'awaitForcedGift';
+    const rFG = applyAction(g4.state, a4.id, { type: 'chooseForcedGift', cell: 1 }, fixedRng([]));
+    expect(rFG.ok).toBe(true);
+    expect(g4.state.props[1]!.owner).toBe(b4.id);
+    expect(g4.state.props[1]!.houses).toBe(2);
+
+    // 5) Bán nhà chủ động: hạ cấp 60% & bán đứt 65% + cứu phá sản khi nợ + chặn exploit thế chấp rồi bán
+    const g5 = mkGame(2);
+    g5.state.current = 0;
+    const a5 = g5.state.players[0];
+    g5.state.props[1]!.owner = a5.id; // Cần Thơ: price 80, houseCost 50
+    g5.state.props[1]!.houses = 2;
+    g5.state.props[1]!.festival = true;
+    g5.state.props[1]!.blackoutTurns = 2;
+    g5.state.housesLeft -= 2;
+    // Hạ 1 cấp nhận 60% của 50 = 30K
+    applyAction(g5.state, a5.id, { type: 'sell', cell: 1 }, fixedRng([]));
+    expect(g5.state.props[1]!.houses).toBe(1);
+    expect(a5.money).toBe(2030);
+    // Đang nợ vẫn được bán đứt 65% để cứu phá sản
+    g5.state.debts.push({ debtor: a5.id, creditor: null, amount: 100, reason: 'Thuế test' });
+    g5.state.phase = 'awaitDebt';
+    const rDebtSell = applyAction(g5.state, a5.id, { type: 'sellProperty', cell: 1 }, fixedRng([]));
+    expect(rDebtSell.ok).toBe(true);
+    expect(g5.state.props[1]!.owner).toBeNull();
+    expect(g5.state.props[1]!.festival).toBe(false);
+    expect(g5.state.props[1]!.blackoutTurns).toBe(0);
+    expect(a5.money).toBe(2030 + Math.floor((80 + 50) * 0.65));
+
+    // Chặn exploit thế chấp 50% rồi bán đứt 65%
+    g5.state.debts = [];
+    g5.state.phase = 'preRoll';
+    g5.state.props[3]!.owner = a5.id; // Bến Tre: price 90
+    const beforeMort = a5.money;
+    applyAction(g5.state, a5.id, { type: 'mortgage', cell: 3 }, fixedRng([]));
+    applyAction(g5.state, a5.id, { type: 'sellProperty', cell: 3 }, fixedRng([]));
+    // Tổng tiền thu về = mortgage(45) + max(0, floor(90*0.65)=58 - 45 = 13) = 58 (không vượt quá 65%)
+    expect(a5.money - beforeMort).toBe(Math.floor(90 * 0.65));
+
+    // 6) Buộc bán giải tỏa (60%) & timeout auto-pick
+    const g6 = mkGame(2);
+    g6.state.current = 0;
+    const a6 = g6.state.players[0];
+    g6.state.props[5]!.owner = a6.id; // Cà Mau: price 100
+    g6.state.phase = 'awaitForcedSell';
+    const autoAct = timeoutAction(g6.state, a6.id, () => 0);
+    expect(autoAct).toEqual({ type: 'chooseForcedSell', cell: 5 });
+    const rFS = applyAction(g6.state, a6.id, autoAct!, fixedRng([]));
+    expect(rFS.ok).toBe(true);
+    expect(g6.state.props[5]!.owner).toBeNull();
+    expect(a6.money).toBe(2060);
+  });
 });

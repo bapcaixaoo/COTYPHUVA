@@ -10,7 +10,11 @@ export type CardEffect =
   | { kind: 'rentFree' } // thẻ Miễn Tiền Thuê 1 lần
   | { kind: 'repairs'; perHouse: number; perHotel: number }
   | { kind: 'payEach'; amount: number }
-  | { kind: 'collectEach'; amount: number };
+  | { kind: 'collectEach'; amount: number }
+  | { kind: 'demolish' }
+  | { kind: 'blackout' }
+  | { kind: 'forcedGift' }
+  | { kind: 'forcedSell' };
 
 export interface Card {
   id: string;
@@ -30,17 +34,17 @@ export const CHANCE_CARDS: Card[] = [
   { id: 'c9', text: 'Quên nón bảo hiểm ở quán phở — lùi lại 2 ô.', effect: { kind: 'back', steps: 2 } },
   { id: 'c10', text: 'Đỗ xe sai chỗ! Vào thẳng Nhà Tù ngồi hóng gió.', effect: { kind: 'jail' } },
   { id: 'c11', text: 'Bảo trì nhà cửa mùa mưa bão: 25K/nhà, 80K/khách sạn.', effect: { kind: 'repairs', perHouse: 25, perHotel: 80 } },
-  { id: 'c12', text: 'Quẩy phố đi bộ TP.HCM! Tiến tới TP.HCM.', effect: { kind: 'moveTo', target: 31 } },
-  { id: 'c13', text: 'Hẹn bạn uống trà đá Hồ Gươm! Tiến tới Hà Nội.', effect: { kind: 'moveTo', target: 29 } },
+  { id: 'c12', text: 'Bão lớn quét qua! Chọn 1 nhà đối thủ để PHÁ HẠ 1 CẤP (không có nhà nhận +150K).', effect: { kind: 'demolish' } },
+  { id: 'c13', text: 'Sự cố lưới điện! Chọn 1 ô đất đối thủ CÚP ĐIỆN 3 vòng (miễn tiền thuê; không có đất nhận +150K).', effect: { kind: 'blackout' } },
   { id: 'c14', text: 'Bao trà sữa toàn hội bạn! Trả mỗi người 40K.', effect: { kind: 'payEach', amount: 40 } },
-  { id: 'c15', text: 'Chốt đơn đất đẹp sinh lời nóng! Nhận 180K.', effect: { kind: 'money', amount: 180 } },
-  { id: 'c16', text: 'Đánh rơi vé xe trên phố cổ — mất 50K.', effect: { kind: 'money', amount: -50 } },
+  { id: 'c15', text: 'Quy hoạch giải tỏa khẩn cấp! Bị BUỘC BÁN 1 mảnh đất về Ngân hàng (hoàn 60%; chưa có đất nộp 150K).', effect: { kind: 'forcedSell' } },
+  { id: 'c16', text: 'Thua kèo giao hữu! Bị BUỘC TẶNG 1 mảnh đất của bạn cho đối thủ (chưa có đất nộp 150K).', effect: { kind: 'forcedGift' } },
 ];
 
 export const CHEST_CARDS: Card[] = [
   { id: 'k1', text: 'Lên tàu về thẳng Bắt Đầu nhận quà lớn!', effect: { kind: 'moveTo', target: 0 } },
   { id: 'k2', text: 'Thưởng Tết bất ngờ về tài khoản! Nhận 220K.', effect: { kind: 'money', amount: 220 } },
-  { id: 'k3', text: 'Đi chợ đêm Đà Lạt quá tay — trả 60K.', effect: { kind: 'money', amount: -60 } },
+  { id: 'k3', text: 'Thanh tra đô thị! Bị BUỘC BÁN 1 mảnh đất về Ngân hàng (hoàn 60%; chưa có đất nộp 150K).', effect: { kind: 'forcedSell' } },
   { id: 'k4', text: 'Bán dừa Bến Tre đắt hàng! Nhận 100K.', effect: { kind: 'money', amount: 100 } },
   { id: 'k5', text: 'Thẻ Ra Khám Miễn Phí! Cứu cánh lúc cấp bách.', effect: { kind: 'jailFree' } },
   { id: 'k6', text: 'Thẻ Miễn Tiền Thuê VIP (1 lần)! Đi nhờ đất bạn không lo tốn tiền.', effect: { kind: 'rentFree' } },
@@ -48,10 +52,10 @@ export const CHEST_CARDS: Card[] = [
   { id: 'k8', text: 'Hoàn thuế du lịch cuối năm! Nhận 80K.', effect: { kind: 'money', amount: 80 } },
   { id: 'k9', text: 'Sinh nhật rình rang! Nhận 50K lì xì từ mỗi người chơi.', effect: { kind: 'collectEach', amount: 50 } },
   { id: 'k10', text: 'Tiền lãi gửi tiết kiệm đáo hạn! Nhận 150K.', effect: { kind: 'money', amount: 150 } },
-  { id: 'k11', text: 'Nâng cấp xe máy xuyên Việt — trả 90K.', effect: { kind: 'money', amount: -90 } },
+  { id: 'k11', text: 'Cắt cầu dao bất ngờ! Chọn 1 ô đất đối thủ CÚP ĐIỆN 3 vòng (không có đất nhận +150K).', effect: { kind: 'blackout' } },
   { id: 'k12', text: 'Check-in Biển Mỹ Khê trúng giải ảnh đẹp! Nhận 110K.', effect: { kind: 'money', amount: 110 } },
   { id: 'k13', text: 'Sơn sửa mặt tiền đón khách du lịch: 30K/nhà, 95K/khách sạn.', effect: { kind: 'repairs', perHouse: 30, perHotel: 95 } },
-  { id: 'k14', text: 'Trúng số kiến thiết giải nhỏ! Nhận 130K.', effect: { kind: 'money', amount: 130 } },
+  { id: 'k14', text: 'Đội thi công nhầm địa chỉ! Chọn 1 nhà đối thủ để PHÁ HẠ 1 CẤP (không có nhà nhận +150K).', effect: { kind: 'demolish' } },
   { id: 'k15', text: 'Thưởng dự án du lịch Hạ Long! Nhận 160K.', effect: { kind: 'money', amount: 160 } },
-  { id: 'k16', text: 'Đổi vé máy bay phút chót — trả 70K.', effect: { kind: 'money', amount: -70 } },
+  { id: 'k16', text: 'Lỡ ký nhầm giấy sang tên! Bị BUỘC TẶNG 1 mảnh đất cho đối thủ (chưa có đất nộp 150K).', effect: { kind: 'forcedGift' } },
 ];
