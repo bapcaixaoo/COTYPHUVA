@@ -1,18 +1,26 @@
 import { BOARD, GROUP_COLORS, formatMoney } from '../../../shared/board';
-import { countBuildings, getPlayer, groupHasBuildings, netWorth, ownedBy } from '../../../shared/engine';
+import { countBuildings, getPlayer, netWorth, ownedBy } from '../../../shared/engine';
 import { verifyReveal, type RollPurpose } from '../../../shared/fair';
 import type { RoomSnapshot } from '../../../shared/protocol';
-import type { GameState } from '../../../shared/types';
+import type { GameState, WinKind } from '../../../shared/types';
 import type { NetClient } from '../net';
 import { store } from '../state';
 import { TOKEN_META, animalAvatarSvg, copyText, esc, kIcon } from './dom';
 
 const PURPOSE_LABELS: Record<RollPurpose, string> = {
-  dice: 'Xí ngầu',
+  dice: 'Xúc xắc',
   first: 'Chọn người đi đầu',
   'shuffle-chance': 'Xáo Cơ Hội',
   'shuffle-chest': 'Xáo Khí Vận',
-  'utility-dice': 'Xí ngầu Điện/Nước',
+  'start-gift': 'Quà Ô Bắt Đầu',
+};
+
+const WIN_KIND_BADGES: Record<WinKind, string> = {
+  monopoly3: '🎨 Độc Quyền 3 Nhóm Màu',
+  hotels6: '🏨 Ông Trùm Khách Sạn (6 KS)',
+  beaches4: '🏖️ Chúa Đảo Bãi Biển (4/4)',
+  bankrupt: '🏆 Tỷ Phú Cuối Cùng',
+  time: '⏱️ Hết Giờ – Tài Sản Cao Nhất',
 };
 
 export class ModalsView {
@@ -82,22 +90,21 @@ export class ModalsView {
           </div>
           <div class="modal-body">
             <div class="section-box col" style="gap:4px;">
-              <strong>Điều khiển sa bàn 3D</strong>
-              <span class="muted">• Kéo chuột trái: xoay ngắm thành phố</span>
-              <span class="muted">• Cuộn con lăn: phóng to / thu nhỏ</span>
-              <span class="muted">• Rê chuột vào ô đất: xem nhanh giá & chủ nhà</span>
-              <span class="muted">• Nhấp ô đất: mở Sổ hồng xây nhà / thế chấp</span>
+              <strong>Luật mới – Bản đồ 32 Tỉnh Thành Việt Nam</strong>
+              <span class="muted">• Mua đất trống có thể <b>xây kèm 1–3 nhà ngay</b> (không cần đủ bộ màu).</span>
+              <span class="muted">• Vào lại đất của mình để nâng tiếp lên <b>4 nhà & Khách Sạn (cấp 5)</b>.</span>
+              <span class="muted">• 4 ô góc: <b>Bắt Đầu</b> (Mở Quà), <b>Nhà Tù</b>, <b>Lễ Hội</b> (×2 thuê), <b>Sân Bay</b> (bay ô bất kỳ).</span>
+              <span class="muted">• <b>3 cách thắng ngay:</b> 🎨 Độc quyền 3 nhóm màu · 🏨 6 Khách Sạn · 🏖️ 4 Bãi Biển.</span>
+              <span class="muted">• <b>Tự động chuyển lượt</b> sau khi xử lý xong ô đích (không cần bấm kết thúc lượt).</span>
             </div>
             <table class="data-table">
               <thead><tr><th>Phím</th><th>Chức năng</th></tr></thead>
               <tbody>
-                <tr><td><span class="kbd">Space</span></td><td>Tung xí ngầu!</td></tr>
-                <tr><td><span class="kbd">B</span></td><td>Chốt đơn mua đất</td></tr>
-                <tr><td><span class="kbd">D</span></td><td>Thôi để sau / đấu giá</td></tr>
-                <tr><td><span class="kbd">E</span> / <span class="kbd">Enter</span></td><td>Xong lượt</td></tr>
+                <tr><td><span class="kbd">Space</span></td><td>Tung xúc xắc</td></tr>
+                <tr><td><span class="kbd">B</span></td><td>Mua đất trống (cấp 0)</td></tr>
+                <tr><td><span class="kbd">D</span></td><td>Bỏ qua / đấu giá</td></tr>
                 <tr><td><span class="kbd">T</span></td><td>Mở hộp trao đổi đất</td></tr>
-                <tr><td><span class="kbd">1</span> <span class="kbd">2</span> <span class="kbd">3</span></td><td>Đổi góc nhìn camera</td></tr>
-                <tr><td><span class="kbd">R</span></td><td>Đặt lại camera</td></tr>
+                <tr><td><span class="kbd">R</span></td><td>Đặt lại camera Toàn cảnh</td></tr>
                 <tr><td><span class="kbd">L</span></td><td>Bật/tắt chế độ Siêu nhẹ</td></tr>
                 <tr><td><span class="kbd">M</span></td><td>Tắt/bật nhanh âm thanh</td></tr>
                 <tr><td><span class="kbd">F</span></td><td>Kiểm chứng Provably Fair</td></tr>
@@ -266,6 +273,7 @@ export class ModalsView {
             <h2 style="margin:2px 0 0;font-family:var(--font-head);font-size:28px;color:#b45309;line-height:1.1;">
               ${winner ? `${esc(winner.name)} đăng quang!` : 'Hết ván chơi'}
             </h2>
+            ${game.winKind ? `<span class="badge badge-gold" style="font-size:12.5px;padding:4px 12px;">${esc(WIN_KIND_BADGES[game.winKind])}</span>` : ''}
             <span class="muted" style="font-weight:700;">${esc(game.endReason ?? '')}</span>
 
             ${
@@ -384,11 +392,12 @@ export class ModalsView {
       return props
         .map((idx) => {
           const c = BOARD[idx];
-          const blocked = groupHasBuildings(game, c.group);
+          const p = game.props[idx]!;
+          const blocked = p.houses > 0;
           const checked = selected.has(idx);
-          const color = c.group ? GROUP_COLORS[c.group] : '#64748b';
+          const color = c.group ? GROUP_COLORS[c.group] : '#0284c7';
           return `
-            <label class="trade-prop-item ${blocked ? 'disabled' : ''}" title="${blocked ? 'Bán hết nhà trong bộ màu trước' : ''}">
+            <label class="trade-prop-item ${blocked ? 'disabled' : ''}" title="${blocked ? 'Bán hết nhà trên ô này trước khi giao dịch' : ''}">
               <input type="checkbox" data-tprop="${side}:${idx}" ${checked ? 'checked' : ''} ${blocked ? 'disabled' : ''} />
               <span style="width:10px;height:10px;border-radius:3px;background:${color};border:1.5px solid #3d2e22;flex-shrink:0;"></span>
               <span class="grow ellipsis">${esc(c.name)}</span>

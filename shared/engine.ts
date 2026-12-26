@@ -1,15 +1,23 @@
-// Engine luật Cờ Tỷ Phú – thuần logic, chạy trên server (client chỉ dùng các hàm tính toán để hiển thị)
+// Engine luật Cờ Tỷ Phú 3D Việt Nam (32 ô) – thuần logic, chạy trên server
 import {
+  AIRPORT_INDEX,
+  ALL_GROUPS,
+  BEACHES,
+  BEACH_RENT,
   BOARD,
+  BOARD_SIZE,
+  FESTIVAL_INDEX,
   GO_SALARY,
   GROUP_MEMBERS,
   JAIL_FINE,
   JAIL_INDEX,
   MAX_HOTELS,
   MAX_HOUSES,
-  STATIONS,
-  STATION_RENT,
-  UTILITIES,
+  START_INDEX,
+  WIN_BEACHES,
+  WIN_HOTELS,
+  WIN_MONOPOLIES,
+  buyTotalCost,
   formatMoney,
   isOwnable,
   mortgageValue,
@@ -26,8 +34,10 @@ import type {
   GameOptions,
   GameState,
   PlayerState,
+  PropState,
   Rng,
   TradeBundle,
+  WinKind,
 } from './types';
 
 const LOG_MAX = 60;
@@ -41,6 +51,12 @@ export interface NewPlayer {
   name: string;
   color: string;
   token: PlayerState['token'];
+}
+
+export interface WinProgress {
+  monopolies: number;
+  hotels: number;
+  beaches: number;
 }
 
 // ----------------------------------------------------------------- tiện ích truy vấn
@@ -63,6 +79,13 @@ export function ownedBy(s: GameState, playerId: string) {
   return s.props.map((p, i) => (p?.owner === playerId ? i : -1)).filter((i) => i >= 0);
 }
 
+export function eligibleFestivalCells(s: GameState, playerId: string): number[] {
+  return ownedBy(s, playerId).filter((i) => {
+    const p = s.props[i];
+    return p && !p.mortgaged && !p.festival;
+  });
+}
+
 export function countBuildings(s: GameState, playerId: string) {
   let houses = 0,
     hotels = 0;
@@ -74,24 +97,35 @@ export function countBuildings(s: GameState, playerId: string) {
   return { houses, hotels };
 }
 
-/** tiền thuê hiện tại của ô (khi người khác dừng chân), diceSum dùng cho công ty */
-export function rentFor(s: GameState, cell: number, diceSum = 7, opts: { stationX2?: boolean; utility10x?: boolean } = {}) {
+export function winProgress(s: GameState, playerId: string): WinProgress {
+  let monopolies = 0;
+  for (const g of ALL_GROUPS) {
+    if (ownsGroup(s, playerId, g)) monopolies++;
+  }
+  let hotels = 0;
+  let beaches = 0;
+  for (const i of ownedBy(s, playerId)) {
+    const p = s.props[i]!;
+    if (p.houses === 5) hotels++;
+    if (BOARD[i].type === 'beach') beaches++;
+  }
+  return { monopolies, hotels, beaches };
+}
+
+/** tiền thuê hiện tại của ô (khi người khác dừng chân) */
+export function rentFor(s: GameState, cell: number, opts: { beachX2?: boolean } = {}) {
   const c = BOARD[cell];
   const p = s.props[cell];
   if (!p || !p.owner || p.mortgaged) return 0;
+  let base = 0;
   if (c.type === 'property') {
-    if (p.houses > 0) return c.rent![p.houses];
-    return c.rent![0] * (ownsGroup(s, p.owner, c.group!) ? 2 : 1);
+    if (p.houses > 0) base = c.rent![p.houses];
+    else base = c.rent![0] * (ownsGroup(s, p.owner, c.group!) ? 2 : 1);
+  } else if (c.type === 'beach') {
+    const n = BEACHES.filter((i) => s.props[i]?.owner === p.owner).length;
+    base = BEACH_RENT[Math.max(0, n - 1)] * (opts.beachX2 ? 2 : 1);
   }
-  if (c.type === 'station') {
-    const n = STATIONS.filter((i) => s.props[i]?.owner === p.owner).length;
-    return STATION_RENT[n - 1] * (opts.stationX2 ? 2 : 1);
-  }
-  if (c.type === 'utility') {
-    const n = UTILITIES.filter((i) => s.props[i]?.owner === p.owner).length;
-    return diceSum * (opts.utility10x || n === 2 ? 10 : 4);
-  }
-  return 0;
+  return p.festival ? base * 2 : base;
 }
 
 /** Tổng số tiền có thể huy động (tiền mặt + bán nhà nửa giá + thế chấp) */
@@ -102,7 +136,7 @@ export function liquidationValue(s: GameState, playerId: string) {
   for (const i of ownedBy(s, playerId)) {
     const p = s.props[i]!;
     const c = BOARD[i];
-    if (p.houses > 0) v += Math.floor((c.houseCost! * p.houses) / 2);
+    if (p.houses > 0 && c.houseCost) v += Math.floor((c.houseCost * p.houses) / 2);
     if (!p.mortgaged) v += mortgageValue(i);
   }
   return v;
@@ -115,7 +149,7 @@ export function netWorth(s: GameState, playerId: string) {
   for (const i of ownedBy(s, playerId)) {
     const p = s.props[i]!;
     const c = BOARD[i];
-    v += p.mortgaged ? mortgageValue(i) : c.price!;
+    v += p.mortgaged ? mortgageValue(i) : (c.price ?? 0);
     v += (c.houseCost ?? 0) * p.houses;
   }
   return v;
@@ -124,6 +158,63 @@ export function netWorth(s: GameState, playerId: string) {
 function log(s: GameState, text: string, kind?: GameState['log'][number]['kind']) {
   s.log.push({ t: Date.now(), text, kind });
   if (s.log.length > LOG_MAX) s.log.splice(0, s.log.length - LOG_MAX);
+}
+
+/** Cập nhật kho nhà/khách sạn ngân hàng an toàn, đảm bảo invariant tuyệt đối */
+function applyHouseDelta(s: GameState, prop: PropState, newHouses: number): void {
+  const old = prop.houses;
+  if (newHouses === old) return;
+  if (newHouses === 5 && old < 5) {
+    s.hotelsLeft--;
+    s.housesLeft += old;
+  } else if (old === 5 && newHouses < 5) {
+    s.hotelsLeft++;
+    s.housesLeft -= newHouses;
+  } else {
+    s.housesLeft -= newHouses - old;
+  }
+  prop.houses = newHouses;
+}
+
+function emitNearWinIfCrossed(s: GameState, ev: GameEvent[], playerId: string, before: WinProgress): void {
+  const after = winProgress(s, playerId);
+  const pl = getPlayer(s, playerId);
+  const name = pl?.name ?? 'Người chơi';
+  if (before.monopolies < WIN_MONOPOLIES - 1 && after.monopolies === WIN_MONOPOLIES - 1) {
+    const label = `${name} còn 1 nhóm màu nữa là Độc Quyền!`;
+    ev.push({ type: 'nearWin', playerId, label });
+    log(s, `🔥 ${label}`, 'warn');
+  }
+  if (before.hotels < WIN_HOTELS - 1 && after.hotels === WIN_HOTELS - 1) {
+    const label = `${name} còn 1 Khách Sạn nữa là Ông Trùm!`;
+    ev.push({ type: 'nearWin', playerId, label });
+    log(s, `🔥 ${label}`, 'warn');
+  }
+  if (before.beaches < WIN_BEACHES - 1 && after.beaches === WIN_BEACHES - 1) {
+    const label = `${name} còn 1 Bãi Biển nữa là Chúa Đảo!`;
+    ev.push({ type: 'nearWin', playerId, label });
+    log(s, `🔥 ${label}`, 'warn');
+  }
+}
+
+function checkInstantVictory(s: GameState, ev: GameEvent[]): boolean {
+  if (s.phase === 'gameOver') return true;
+  for (const pl of activePlayers(s)) {
+    const prog = winProgress(s, pl.id);
+    if (prog.monopolies >= WIN_MONOPOLIES) {
+      endGame(s, ev, pl.id, 'monopoly3', `Độc Quyền ${WIN_MONOPOLIES} nhóm màu tỉnh thành!`);
+      return true;
+    }
+    if (prog.hotels >= WIN_HOTELS) {
+      endGame(s, ev, pl.id, 'hotels6', `Ông Trùm Khách Sạn (${WIN_HOTELS} Khách Sạn)!`);
+      return true;
+    }
+    if (prog.beaches >= WIN_BEACHES) {
+      endGame(s, ev, pl.id, 'beaches4', `Chúa Đảo Bãi Biển (trọn bộ ${WIN_BEACHES} Bãi Biển)!`);
+      return true;
+    }
+  }
+  return false;
 }
 
 // ----------------------------------------------------------------- khởi tạo
@@ -136,7 +227,6 @@ export function createGame(
   now = Date.now(),
 ): { state: GameState; events: GameEvent[] } {
   if (players.length < 2) throw new Error('Cần ít nhất 2 người chơi');
-  // chọn người đi đầu bằng RNG provably fair
   const [first] = rng.draw('first', [players.length], (v) => `Người đi đầu: ${players[v[0]].name}`);
   const chance = shuffleWith(
     CHANCE_CARDS.map((_, i) => i),
@@ -152,21 +242,22 @@ export function createGame(
     players: players.map((p) => ({
       ...p,
       money: options.startMoney,
-      position: 0,
+      position: START_INDEX,
       inJail: false,
       jailTurns: 0,
       jailCards: [],
+      rentFreeCards: 0,
       bankrupt: false,
       connected: true,
     })),
     current: first,
-    props: BOARD.map((c) => (isOwnable(c.index) ? { owner: null, houses: 0, mortgaged: false } : null)),
+    props: BOARD.map((c) => (isOwnable(c.index) ? { owner: null, houses: 0, mortgaged: false, festival: false } : null)),
     housesLeft: MAX_HOUSES,
     hotelsLeft: MAX_HOTELS,
     dice: null,
     doublesCount: 0,
     extraRoll: false,
-    pendingBuy: null,
+    pendingCell: null,
     decks: { chance, chest },
     lastCard: null,
     debts: [],
@@ -176,11 +267,13 @@ export function createGame(
     log: [],
     turnNo: 1,
     winner: null,
+    winKind: null,
     endReason: null,
     options,
     startedAt: now,
     endsAt: options.timeLimitMin > 0 ? now + options.timeLimitMin * 60_000 : null,
     turnDeadline: null,
+    animLockUntil: null,
     fair: { commit: fair.commit, clientSeed: fair.clientSeed, count: 0, recent: [] },
   };
   log(state, `Ván đấu bắt đầu! ${players[first].name} được chọn đi trước.`, 'info');
@@ -189,19 +282,19 @@ export function createGame(
 
 // ----------------------------------------------------------------- tiền & nợ
 
-function addMoney(s: GameState, ev: GameEvent[], pl: PlayerState, delta: number) {
+function addMoney(s: GameState, ev: GameEvent[], pl: PlayerState, delta: number, reason?: string) {
   if (delta === 0) return;
   pl.money += delta;
-  ev.push({ type: 'money', playerId: pl.id, delta });
+  ev.push({ type: 'money', playerId: pl.id, delta, ...(reason ? { reason } : {}) });
 }
 
 /** Thu tiền: đủ thì trả ngay, thiếu thì tạo khoản nợ phải thanh lý */
 function charge(s: GameState, ev: GameEvent[], debtor: PlayerState, creditorId: string | null, amount: number, reason: string) {
   if (amount <= 0 || debtor.bankrupt) return;
   if (debtor.money >= amount) {
-    addMoney(s, ev, debtor, -amount);
+    addMoney(s, ev, debtor, -amount, reason);
     const cr = getPlayer(s, creditorId);
-    if (cr) addMoney(s, ev, cr, amount);
+    if (cr) addMoney(s, ev, cr, amount, reason);
     log(s, `${debtor.name} trả ${formatMoney(amount)} cho ${nameOf(s, creditorId)} (${reason}).`, 'money');
   } else {
     s.debts.push({ debtor: debtor.id, creditor: creditorId, amount, reason });
@@ -216,78 +309,198 @@ function charge(s: GameState, ev: GameEvent[], debtor: PlayerState, creditorId: 
 // ----------------------------------------------------------------- di chuyển
 
 function sendToJail(s: GameState, ev: GameEvent[], pl: PlayerState) {
-  ev.push({ type: 'move', playerId: pl.id, from: pl.position, to: JAIL_INDEX, steps: 0, mode: 'jump' });
+  if (pl.position !== JAIL_INDEX) {
+    ev.push({ type: 'move', playerId: pl.id, from: pl.position, to: JAIL_INDEX, steps: 0, mode: 'jump' });
+  }
   pl.position = JAIL_INDEX;
   pl.inJail = true;
   pl.jailTurns = 0;
   s.doublesCount = 0;
   s.extraRoll = false;
+  ev.push({ type: 'corner', corner: 'jail', playerId: pl.id, label: `${pl.name} vào Nhà Tù!` });
   ev.push({ type: 'jail', playerId: pl.id });
-  log(s, `🚓 ${pl.name} bị đưa vào tù!`, 'jail');
+  log(s, `🚨 ${pl.name} bị đưa vào Nhà Tù!`, 'jail');
 }
 
 function walk(s: GameState, ev: GameEvent[], pl: PlayerState, steps: number, collectGo = true) {
   const from = pl.position;
-  const to = (((from + steps) % 40) + 40) % 40;
-  ev.push({ type: 'move', playerId: pl.id, from, to, steps, mode: 'walk' });
+  const to = (((from + steps) % BOARD_SIZE) + BOARD_SIZE) % BOARD_SIZE;
+  const passedGo = steps > 0 && from + steps >= BOARD_SIZE && collectGo;
+  ev.push({ type: 'move', playerId: pl.id, from, to, steps, mode: 'walk', passedGo });
   pl.position = to;
-  if (steps > 0 && from + steps >= 40 && collectGo) {
-    addMoney(s, ev, pl, GO_SALARY);
-    log(s, `${pl.name} đi qua Bắt Đầu, nhận ${formatMoney(GO_SALARY)}.`, 'money');
+  if (passedGo) {
+    pl.money += GO_SALARY;
+    ev.push({ type: 'passGo', playerId: pl.id, amount: GO_SALARY });
+    log(s, `${pl.name} đi qua Bắt Đầu, nhận ${formatMoney(GO_SALARY)} lương qua vạch.`, 'money');
   }
 }
 
-function rollDice(s: GameState, rng: Rng, pl: PlayerState, purpose: 'dice' | 'utility-dice' = 'dice'): [number, number] {
-  const v = rng.draw(purpose, [6, 6], (x) => `${pl.name}: ${x[0] + 1} + ${x[1] + 1}`);
+function rollDice(rng: Rng, pl: PlayerState): [number, number] {
+  const v = rng.draw('dice', [6, 6], (x) => `${pl.name}: ${x[0] + 1} + ${x[1] + 1}`);
   return [v[0] + 1, v[1] + 1];
 }
 
-// ----------------------------------------------------------------- xử lý ô dừng chân
+// ----------------------------------------------------------------- xử lý ô góc & ô dừng chân
+
+function triggerStartGift(s: GameState, ev: GameEvent[], rng: Rng, pl: PlayerState) {
+  const [roll] = rng.draw('start-gift', [4], (v) => {
+    const names = ['Thưởng nóng +400K', 'Nâng miễn phí +1 cấp đất', 'Thẻ Miễn Tiền Thuê', 'Mở Lễ Hội miễn phí'];
+    return `${pl.name} mở quà Start: ${names[v[0]]}`;
+  });
+
+  if (roll === 0) {
+    ev.push({
+      type: 'corner',
+      corner: 'startGift',
+      playerId: pl.id,
+      giftKind: 'cash',
+      amount: 400,
+      label: 'Thưởng nóng +400K!',
+    });
+    addMoney(s, ev, pl, 400, 'Quà Ô Bắt Đầu');
+    log(s, `🎁 ${pl.name} đáp đúng Bắt Đầu – mở quà nhận thưởng nóng +400K!`, 'corner');
+    return;
+  }
+
+  if (roll === 1) {
+    const candidates = ownedBy(s, pl.id)
+      .filter((i) => {
+        const c = BOARD[i];
+        const p = s.props[i]!;
+        if (c.type !== 'property' || p.mortgaged || p.houses >= 5) return false;
+        return p.houses === 4 ? s.hotelsLeft > 0 : s.housesLeft > 0;
+      })
+      .sort((a, b) => (BOARD[b].price ?? 0) - (BOARD[a].price ?? 0));
+
+    if (candidates.length > 0) {
+      const target = candidates[0];
+      const before = winProgress(s, pl.id);
+      const prop = s.props[target]!;
+      const nextLv = prop.houses + 1;
+      applyHouseDelta(s, prop, nextLv);
+      const label =
+        nextLv === 5
+          ? `Nâng miễn phí ${BOARD[target].name} lên Khách Sạn!`
+          : `Nâng miễn phí ${BOARD[target].name} lên ${nextLv} nhà!`;
+      ev.push({ type: 'corner', corner: 'startGift', playerId: pl.id, giftKind: 'upgrade', cell: target, label });
+      ev.push({ type: 'build', cell: target, houses: nextLv });
+      log(s, `🎁 ${pl.name} mở quà Start: ${label}`, 'corner');
+      emitNearWinIfCrossed(s, ev, pl.id, before);
+      return;
+    }
+
+    ev.push({
+      type: 'corner',
+      corner: 'startGift',
+      playerId: pl.id,
+      giftKind: 'cash',
+      amount: 300,
+      label: 'Thưởng khởi nghiệp +300K!',
+    });
+    addMoney(s, ev, pl, 300, 'Quà Ô Bắt Đầu');
+    log(s, `🎁 ${pl.name} chưa có đất để nâng – mở quà Start nhận +300K!`, 'corner');
+    return;
+  }
+
+  if (roll === 2) {
+    pl.rentFreeCards++;
+    const label = 'Nhận Thẻ Miễn Tiền Thuê (1 lần)!';
+    ev.push({ type: 'corner', corner: 'startGift', playerId: pl.id, giftKind: 'rentFree', label });
+    log(s, `🎁 ${pl.name} mở quà Start: ${label}`, 'corner');
+    return;
+  }
+
+  // roll === 3: Mở Lễ Hội miễn phí
+  const festCandidates = eligibleFestivalCells(s, pl.id).sort((a, b) => (BOARD[b].price ?? 0) - (BOARD[a].price ?? 0));
+  if (festCandidates.length > 0) {
+    const target = festCandidates[0];
+    s.props[target]!.festival = true;
+    const label = `Mở Lễ Hội miễn phí tại ${BOARD[target].name} (×2 thuê)!`;
+    ev.push({ type: 'corner', corner: 'startGift', playerId: pl.id, giftKind: 'festival', cell: target, label });
+    ev.push({ type: 'festivalSet', playerId: pl.id, cell: target });
+    log(s, `🎁 ${pl.name} mở quà Start: ${label}`, 'corner');
+    return;
+  }
+
+  ev.push({
+    type: 'corner',
+    corner: 'startGift',
+    playerId: pl.id,
+    giftKind: 'cash',
+    amount: 300,
+    label: 'Thưởng khởi nghiệp +300K!',
+  });
+  addMoney(s, ev, pl, 300, 'Quà Ô Bắt Đầu');
+  log(s, `🎁 ${pl.name} chưa có đất để mở Lễ Hội – nhận quà Start +300K!`, 'corner');
+}
 
 function landOn(
   s: GameState,
   ev: GameEvent[],
   rng: Rng,
   pl: PlayerState,
-  opts: { stationX2?: boolean; utilityCard?: boolean } = {},
+  opts: { beachX2?: boolean } = {},
 ) {
   const cell = BOARD[pl.position];
   switch (cell.type) {
+    case 'start':
+      triggerStartGift(s, ev, rng, pl);
+      return;
+    case 'jail':
+      sendToJail(s, ev, pl);
+      return;
+    case 'festival': {
+      ev.push({ type: 'corner', corner: 'festival', playerId: pl.id, label: 'Mở Lễ Hội ×2 tiền thuê!' });
+      const choices = eligibleFestivalCells(s, pl.id);
+      if (choices.length > 0) {
+        s.phase = 'awaitFestival';
+        log(s, `🎉 ${pl.name} vào Lễ Hội – chọn 1 mảnh đất để nhân đôi tiền thuê!`, 'corner');
+      } else {
+        addMoney(s, ev, pl, 150, 'Thưởng Lễ Hội');
+        log(s, `🎉 ${pl.name} vào Lễ Hội (chưa có đất trống lễ hội) – nhận ngay +150K!`, 'corner');
+      }
+      return;
+    }
+    case 'airport':
+      ev.push({ type: 'corner', corner: 'airport', playerId: pl.id, label: 'Chọn điểm đến Sân Bay!' });
+      s.phase = 'awaitAirport';
+      log(s, `✈️ ${pl.name} tới Sân Bay – chọn ô bất kỳ trên bàn cờ để bay thẳng tới đó!`, 'corner');
+      return;
     case 'property':
-    case 'station':
-    case 'utility': {
+    case 'beach': {
       const p = s.props[cell.index]!;
       if (!p.owner) {
-        s.pendingBuy = cell.index;
+        s.pendingCell = cell.index;
         s.phase = 'awaitBuy';
         return;
       }
-      if (p.owner === pl.id) return;
+      if (p.owner === pl.id) {
+        if (cell.type === 'property' && !p.mortgaged && p.houses < 5) {
+          s.pendingCell = cell.index;
+          s.phase = 'awaitUpgrade';
+        }
+        return;
+      }
       if (p.mortgaged) {
         log(s, `${cell.name} đang thế chấp – không phải trả tiền thuê.`);
         return;
       }
-      let diceSum = s.dice ? s.dice[0] + s.dice[1] : 7;
-      if (cell.type === 'utility' && opts.utilityCard) {
-        const d = rollDice(s, rng, pl, 'utility-dice');
-        ev.push({ type: 'dice', playerId: pl.id, d, purpose: 'utility' });
-        diceSum = d[0] + d[1];
+      const rent = rentFor(s, cell.index, opts);
+      if (rent > 0 && pl.rentFreeCards > 0) {
+        pl.rentFreeCards--;
+        ev.push({ type: 'rentFreeUsed', playerId: pl.id, cell: cell.index, saved: rent });
+        log(s, `🛡️ ${pl.name} dùng Thẻ Miễn Tiền Thuê tại ${cell.name} (tiết kiệm ${formatMoney(rent)})!`, 'card');
+        return;
       }
-      const rent = rentFor(s, cell.index, diceSum, { stationX2: opts.stationX2, utility10x: opts.utilityCard });
-      charge(s, ev, pl, p.owner, rent, `thuê ${cell.name}`);
+      charge(s, ev, pl, p.owner, rent, `thuê ${cell.name}${p.festival ? ' (Lễ Hội ×2)' : ''}`);
       return;
     }
     case 'tax':
       charge(s, ev, pl, null, cell.taxAmount!, cell.name);
       return;
-    case 'gotojail':
-      sendToJail(s, ev, pl);
-      return;
     case 'chance':
     case 'chest':
       drawCard(s, ev, rng, pl, cell.type);
-      return;
-    default:
       return;
   }
 }
@@ -303,12 +516,12 @@ function drawCard(s: GameState, ev: GameEvent[], rng: Rng, pl: PlayerState, deck
   const e = card.effect;
   switch (e.kind) {
     case 'money':
-      if (e.amount > 0) addMoney(s, ev, pl, e.amount);
-      else charge(s, ev, pl, null, -e.amount, 'thẻ ' + DECK_NAMES[deck]);
+      if (e.amount > 0) addMoney(s, ev, pl, e.amount, 'Thẻ ' + DECK_NAMES[deck]);
+      else charge(s, ev, pl, null, -e.amount, 'Thẻ ' + DECK_NAMES[deck]);
       break;
     case 'moveTo': {
-      const steps = (e.target - pl.position + 40) % 40;
-      walk(s, ev, pl, steps === 0 ? 40 : steps);
+      const steps = (e.target - pl.position + BOARD_SIZE) % BOARD_SIZE;
+      walk(s, ev, pl, steps === 0 ? BOARD_SIZE : steps);
       landOn(s, ev, rng, pl);
       break;
     }
@@ -316,16 +529,10 @@ function drawCard(s: GameState, ev: GameEvent[], rng: Rng, pl: PlayerState, deck
       walk(s, ev, pl, -e.steps, false);
       landOn(s, ev, rng, pl);
       break;
-    case 'nearestStation': {
-      const target = STATIONS.find((i) => i > pl.position) ?? STATIONS[0];
-      walk(s, ev, pl, (target - pl.position + 40) % 40);
-      landOn(s, ev, rng, pl, { stationX2: true });
-      break;
-    }
-    case 'nearestUtility': {
-      const target = UTILITIES.find((i) => i > pl.position) ?? UTILITIES[0];
-      walk(s, ev, pl, (target - pl.position + 40) % 40);
-      landOn(s, ev, rng, pl, { utilityCard: true });
+    case 'nearestBeach': {
+      const target = BEACHES.find((i) => i > pl.position) ?? BEACHES[0];
+      walk(s, ev, pl, (target - pl.position + BOARD_SIZE) % BOARD_SIZE);
+      landOn(s, ev, rng, pl, { beachX2: true });
       break;
     }
     case 'jail':
@@ -334,85 +541,113 @@ function drawCard(s: GameState, ev: GameEvent[], rng: Rng, pl: PlayerState, deck
     case 'jailFree':
       pl.jailCards.push(deck);
       break;
+    case 'rentFree':
+      pl.rentFreeCards++;
+      break;
     case 'repairs': {
       const { houses, hotels } = countBuildings(s, pl.id);
       const amt = houses * e.perHouse + hotels * e.perHotel;
-      if (amt > 0) charge(s, ev, pl, null, amt, `sửa chữa ${houses} nhà, ${hotels} khách sạn`);
+      if (amt > 0) charge(s, ev, pl, null, amt, `bảo trì ${houses} nhà, ${hotels} khách sạn`);
       else log(s, `${pl.name} chưa có công trình nào – không mất phí.`);
       break;
     }
     case 'payEach':
-      for (const o of activePlayers(s)) if (o.id !== pl.id) charge(s, ev, pl, o.id, e.amount, 'thẻ ' + DECK_NAMES[deck]);
+      for (const o of activePlayers(s)) {
+        if (o.id !== pl.id) charge(s, ev, pl, o.id, e.amount, 'Thẻ ' + DECK_NAMES[deck]);
+      }
       break;
     case 'collectEach':
-      for (const o of activePlayers(s)) if (o.id !== pl.id) charge(s, ev, o, pl.id, e.amount, 'mừng sinh nhật');
+      for (const o of activePlayers(s)) {
+        if (o.id !== pl.id) charge(s, ev, o, pl.id, e.amount, 'lì xì sinh nhật');
+      }
       break;
   }
 }
 
-/** sau khi xử lý xong ô dừng: còn lượt đôi thì được tung tiếp */
-function finishMove(s: GameState) {
-  if (s.phase === 'awaitBuy' || s.phase === 'auction' || s.phase === 'gameOver') return;
+/** Tự động kết thúc bước hành động & chuyển lượt (hoặc mở lại lượt đôi) */
+function resolvePostAction(s: GameState, ev: GameEvent[]) {
+  if (checkInstantVictory(s, ev)) return;
+  if (s.debts.length > 0) {
+    s.phase = 'awaitDebt';
+    return;
+  }
+  if (
+    s.phase === 'awaitBuy' ||
+    s.phase === 'awaitUpgrade' ||
+    s.phase === 'awaitFestival' ||
+    s.phase === 'awaitAirport' ||
+    s.phase === 'auction' ||
+    s.phase === 'gameOver'
+  ) {
+    return;
+  }
   const pl = currentPlayer(s);
-  s.pendingBuy = null;
-  s.phase = s.extraRoll && !pl.inJail && !pl.bankrupt ? 'preRoll' : 'postRoll';
+  s.pendingCell = null;
+  if (s.extraRoll && !pl.inJail && !pl.bankrupt) {
+    s.phase = 'preRoll';
+    ev.push({ type: 'turnChange', nextPlayerId: pl.id, turnNo: s.turnNo, extraRoll: true });
+    return;
+  }
+  nextTurn(s, ev);
 }
 
 // ----------------------------------------------------------------- lượt chơi
 
 function doRoll(s: GameState, ev: GameEvent[], rng: Rng, pl: PlayerState) {
-  const d = rollDice(s, rng, pl);
+  const d = rollDice(rng, pl);
   s.dice = d;
   const doubles = d[0] === d[1];
   ev.push({ type: 'dice', playerId: pl.id, d });
   const sum = d[0] + d[1];
+
   if (pl.inJail) {
     if (doubles) {
       pl.inJail = false;
       pl.jailTurns = 0;
       ev.push({ type: 'freed', playerId: pl.id });
-      log(s, `🎲 ${pl.name} tung ${d[0]} + ${d[1]} – ra đôi, thoát tù!`, 'jail');
-      s.extraRoll = false; // ra tù bằng đôi không được tung thêm
+      log(s, `🎲 ${pl.name} tung ${d[0]} + ${d[1]} – ra đôi, thoát tù miễn phí!`, 'jail');
+      s.extraRoll = false;
       walk(s, ev, pl, sum);
       landOn(s, ev, rng, pl);
-      finishMove(s);
+      resolvePostAction(s, ev);
       return;
     }
     pl.jailTurns++;
     if (pl.jailTurns >= 3) {
-      log(s, `🎲 ${pl.name} tung ${d[0]} + ${d[1]} – lần thứ 3 không ra đôi, bắt buộc nộp phạt ${formatMoney(JAIL_FINE)} để ra tù.`, 'jail');
+      log(s, `🎲 ${pl.name} tung ${d[0]} + ${d[1]} – lần thứ 3 không ra đôi, nộp bảo lãnh ${formatMoney(JAIL_FINE)} để ra tù.`, 'jail');
       pl.inJail = false;
       pl.jailTurns = 0;
       ev.push({ type: 'freed', playerId: pl.id });
-      charge(s, ev, pl, null, JAIL_FINE, 'phí ra tù');
+      charge(s, ev, pl, null, JAIL_FINE, 'phí bảo lãnh ra tù');
       s.extraRoll = false;
       walk(s, ev, pl, sum);
       landOn(s, ev, rng, pl);
-      finishMove(s);
+      resolvePostAction(s, ev);
       return;
     }
-    log(s, `🎲 ${pl.name} tung ${d[0]} + ${d[1]} – chưa ra đôi, ở lại tù (lần ${pl.jailTurns}/3).`, 'jail');
+    log(s, `🎲 ${pl.name} tung ${d[0]} + ${d[1]} – chưa ra đôi, ở lại tù (${pl.jailTurns}/3).`, 'jail');
     s.extraRoll = false;
-    s.phase = 'postRoll';
+    resolvePostAction(s, ev);
     return;
   }
+
   if (doubles) {
     s.doublesCount++;
     if (s.doublesCount >= 3) {
-      log(s, `🎲 ${pl.name} ra đôi 3 lần liên tiếp – vào tù vì "quá đỏ"!`, 'jail');
+      log(s, `🎲 ${pl.name} đổ đôi 3 lần liên tiếp – vào Nhà Tù vì quá đỏ!`, 'jail');
       sendToJail(s, ev, pl);
-      s.phase = 'postRoll';
+      resolvePostAction(s, ev);
       return;
     }
   }
   s.extraRoll = doubles;
-  log(s, `🎲 ${pl.name} tung ${d[0]} + ${d[1]} = ${sum}${doubles ? ' (đôi – được tung tiếp!)' : ''}.`);
+  log(s, `🎲 ${pl.name} tung ${d[0]} + ${d[1]} = ${sum}${doubles ? ' (Đổ Đôi – đi thêm lượt!)' : ''}.`);
   walk(s, ev, pl, sum);
   landOn(s, ev, rng, pl);
-  finishMove(s);
+  resolvePostAction(s, ev);
 }
 
-function nextTurn(s: GameState) {
+function nextTurn(s: GameState, ev: GameEvent[]) {
   if (s.phase === 'gameOver') return;
   const n = s.players.length;
   let i = s.current;
@@ -424,46 +659,85 @@ function nextTurn(s: GameState) {
   s.phase = 'preRoll';
   s.doublesCount = 0;
   s.extraRoll = false;
-  s.pendingBuy = null;
+  s.pendingCell = null;
   s.dice = null;
   s.turnNo++;
-  log(s, `— Lượt của ${s.players[i].name} —`);
+  const nextPl = s.players[i];
+  ev.push({ type: 'turnChange', nextPlayerId: nextPl.id, turnNo: s.turnNo });
+  log(s, `— Lượt của ${nextPl.name} —`);
 }
 
-function buyProperty(s: GameState, ev: GameEvent[], pl: PlayerState, cell: number, price: number) {
-  addMoney(s, ev, pl, -price);
-  s.props[cell]!.owner = pl.id;
-  ev.push({ type: 'buy', playerId: pl.id, cell });
-  log(s, `🏠 ${pl.name} mua ${BOARD[cell].name} với giá ${formatMoney(price)}.`, 'money');
+function buyPropertyWithLevel(s: GameState, ev: GameEvent[], pl: PlayerState, cell: number, price: number, level: 0 | 1 | 2 | 3) {
+  const before = winProgress(s, pl.id);
+  const prop = s.props[cell]!;
+  prop.owner = pl.id;
+  if (level > 0) {
+    applyHouseDelta(s, prop, level);
+  }
+  ev.push({ type: 'buy', playerId: pl.id, cell, level });
+  if (level > 0) ev.push({ type: 'build', cell, houses: level });
+  addMoney(s, ev, pl, -price, level > 0 ? `Mua ${BOARD[cell].name} + ${level} nhà` : `Mua ${BOARD[cell].name}`);
+  log(
+    s,
+    `🏠 ${pl.name} mua ${BOARD[cell].name}${level > 0 ? ` kèm ${level} nhà` : ''} (${formatMoney(price)}).`,
+    'money',
+  );
+  emitNearWinIfCrossed(s, ev, pl.id, before);
 }
 
-// ----------------------------------------------------------------- xây dựng
+// ----------------------------------------------------------------- luật mua / xây mới (không cần đủ bộ màu)
+
+export function canBuyLevel(s: GameState, playerId: string, cell: number, level: 0 | 1 | 2 | 3): string | null {
+  const c = BOARD[cell];
+  const p = s.props[cell];
+  if (!c || !p || !isOwnable(cell)) return 'Ô này không mua được';
+  if (p.owner) return 'Ô này đã có chủ';
+  if (c.type === 'beach' && level > 0) return 'Bãi biển không xây nhà';
+  if (level < 0 || level > 3) return 'Chỉ được xây kèm tối đa 3 nhà khi mới mua';
+  if (level > s.housesLeft) return 'Ngân hàng không đủ nhà';
+  const pl = getPlayer(s, playerId);
+  if (!pl) return 'Người chơi không hợp lệ';
+  if (pl.money < buyTotalCost(cell, level)) return 'Không đủ tiền';
+  return null;
+}
+
+export function canUpgradeTo(s: GameState, playerId: string, cell: number, targetLevel: 1 | 2 | 3 | 4 | 5): string | null {
+  const c = BOARD[cell];
+  const p = s.props[cell];
+  if (!c || c.type !== 'property' || !p) return 'Ô này không nâng cấp được';
+  if (p.owner !== playerId) return 'Bạn không sở hữu ô này';
+  if (p.mortgaged) return 'Ô đang thế chấp';
+  if (targetLevel <= p.houses || targetLevel > 5) return 'Cấp nâng không hợp lệ';
+  if (targetLevel === 5) {
+    if (s.hotelsLeft <= 0) return 'Ngân hàng đã hết Khách Sạn';
+  } else {
+    const delta = targetLevel - p.houses;
+    if (delta > s.housesLeft) return 'Ngân hàng không đủ nhà';
+  }
+  const cost = (targetLevel - p.houses) * c.houseCost!;
+  const pl = getPlayer(s, playerId);
+  if (!pl || pl.money < cost) return 'Không đủ tiền';
+  return null;
+}
 
 export function canBuild(s: GameState, playerId: string, cell: number): string | null {
   const c = BOARD[cell];
   const p = s.props[cell];
-  if (c.type !== 'property' || !p) return 'Ô này không xây được';
+  if (!c || c.type !== 'property' || !p) return 'Ô này không xây được';
   if (p.owner !== playerId) return 'Bạn không sở hữu ô này';
-  if (!ownsGroup(s, playerId, c.group!)) return 'Cần sở hữu đủ bộ màu';
-  const members = GROUP_MEMBERS[c.group!];
-  if (members.some((i) => s.props[i]!.mortgaged)) return 'Có ô trong bộ đang thế chấp';
-  if (p.houses >= 5) return 'Đã có khách sạn';
-  const min = Math.min(...members.map((i) => s.props[i]!.houses));
-  if (p.houses > min) return 'Phải xây đều các ô trong bộ';
+  if (p.mortgaged) return 'Ô đang thế chấp';
+  if (p.houses >= 5) return 'Đã có Khách Sạn';
   const pl = getPlayer(s, playerId)!;
   if (pl.money < c.houseCost!) return 'Không đủ tiền';
-  if (p.houses === 4 && s.hotelsLeft <= 0) return 'Ngân hàng đã hết khách sạn';
+  if (p.houses === 4 && s.hotelsLeft <= 0) return 'Ngân hàng đã hết Khách Sạn';
   if (p.houses < 4 && s.housesLeft <= 0) return 'Ngân hàng đã hết nhà';
   return null;
 }
 
 export function canSell(s: GameState, playerId: string, cell: number): string | null {
-  const c = BOARD[cell];
   const p = s.props[cell];
   if (!p || p.owner !== playerId) return 'Bạn không sở hữu ô này';
   if (p.houses <= 0) return 'Không có công trình';
-  const max = Math.max(...GROUP_MEMBERS[c.group!].map((i) => s.props[i]!.houses));
-  if (p.houses < max) return 'Phải bán đều các ô trong bộ';
   return null;
 }
 
@@ -471,7 +745,7 @@ export function canMortgage(s: GameState, playerId: string, cell: number): strin
   const p = s.props[cell];
   if (!p || p.owner !== playerId) return 'Bạn không sở hữu ô này';
   if (p.mortgaged) return 'Đã thế chấp';
-  if (groupHasBuildings(s, BOARD[cell].group)) return 'Phải bán hết nhà trong bộ màu trước';
+  if (p.houses > 0) return 'Phải bán hết nhà trên ô này trước';
   return null;
 }
 
@@ -493,12 +767,12 @@ function doSell(s: GameState, ev: GameEvent[], pl: PlayerState, cell: number) {
     s.housesLeft -= back;
     const sold = 5 - back;
     p.houses = back;
-    addMoney(s, ev, pl, half * sold);
-    log(s, `${pl.name} bán khách sạn ở ${c.name}, nhận ${formatMoney(half * sold)}.`, 'money');
+    addMoney(s, ev, pl, half * sold, `Bán KS ${c.name}`);
+    log(s, `${pl.name} bán Khách Sạn ở ${c.name}, nhận ${formatMoney(half * sold)}.`, 'money');
   } else {
     p.houses--;
     s.housesLeft++;
-    addMoney(s, ev, pl, half);
+    addMoney(s, ev, pl, half, `Bán nhà ${c.name}`);
     log(s, `${pl.name} bán 1 nhà ở ${c.name}, nhận ${formatMoney(half)}.`, 'money');
   }
   ev.push({ type: 'sell', cell, houses: p.houses });
@@ -506,9 +780,10 @@ function doSell(s: GameState, ev: GameEvent[], pl: PlayerState, cell: number) {
 
 function doMortgage(s: GameState, ev: GameEvent[], pl: PlayerState, cell: number) {
   s.props[cell]!.mortgaged = true;
-  addMoney(s, ev, pl, mortgageValue(cell));
+  const val = mortgageValue(cell);
+  addMoney(s, ev, pl, val, `Thế chấp ${BOARD[cell].name}`);
   ev.push({ type: 'mortgage', cell, mortgaged: true });
-  log(s, `${pl.name} thế chấp ${BOARD[cell].name}, nhận ${formatMoney(mortgageValue(cell))}.`, 'money');
+  log(s, `${pl.name} thế chấp ${BOARD[cell].name}, nhận ${formatMoney(val)}.`, 'money');
 }
 
 // ----------------------------------------------------------------- giao dịch
@@ -521,15 +796,15 @@ function validateBundle(s: GameState, owner: PlayerState, b: TradeBundle): strin
   for (const i of b.props) {
     const p = s.props[i];
     if (!p || p.owner !== owner.id) return `${owner.name} không sở hữu ${BOARD[i]?.name ?? i}`;
-    if (groupHasBuildings(s, BOARD[i].group)) return `Phải bán hết nhà trong bộ màu của ${BOARD[i].name} trước khi giao dịch`;
+    if (p.houses > 0) return `Phải bán hết nhà ở ${BOARD[i].name} trước khi giao dịch`;
   }
   return null;
 }
 
 function transferBundle(s: GameState, ev: GameEvent[], from: PlayerState, to: PlayerState, b: TradeBundle) {
   if (b.money) {
-    addMoney(s, ev, from, -b.money);
-    addMoney(s, ev, to, b.money);
+    addMoney(s, ev, from, -b.money, 'Giao dịch');
+    addMoney(s, ev, to, b.money, 'Giao dịch');
   }
   for (const i of b.props) s.props[i]!.owner = to.id;
   for (let k = 0; k < b.jailCards; k++) to.jailCards.push(from.jailCards.pop()!);
@@ -547,7 +822,6 @@ const bundleText = (b: TradeBundle) => {
 
 function declareBankrupt(s: GameState, ev: GameEvent[], pl: PlayerState, creditorId: string | null) {
   const creditor = getPlayer(s, creditorId);
-  // bán toàn bộ nhà về ngân hàng (nửa giá)
   for (const i of ownedBy(s, pl.id)) {
     const p = s.props[i]!;
     if (p.houses > 0) {
@@ -565,19 +839,24 @@ function declareBankrupt(s: GameState, ev: GameEvent[], pl: PlayerState, credito
   }
   if (creditor && !creditor.bankrupt) {
     const money = Math.max(0, pl.money);
-    if (money) addMoney(s, ev, creditor, money);
+    if (money) addMoney(s, ev, creditor, money, 'Thu hồi tài sản');
     for (const i of ownedBy(s, pl.id)) s.props[i]!.owner = creditor.id;
     creditor.jailCards.push(...pl.jailCards);
+    creditor.rentFreeCards += pl.rentFreeCards;
     log(s, `💀 ${pl.name} phá sản! Toàn bộ tài sản chuyển cho ${creditor.name}.`, 'warn');
   } else {
     for (const i of ownedBy(s, pl.id)) {
-      s.props[i] = { owner: null, houses: 0, mortgaged: false };
+      s.props[i] = { owner: null, houses: 0, mortgaged: false, festival: false };
       ev.push({ type: 'mortgage', cell: i, mortgaged: false });
     }
-    for (const d of pl.jailCards) s.decks[d].push(d === 'chance' ? CHANCE_CARDS.findIndex((c) => c.effect.kind === 'jailFree') : CHEST_CARDS.findIndex((c) => c.effect.kind === 'jailFree'));
+    for (const d of pl.jailCards) {
+      const list = d === 'chance' ? CHANCE_CARDS : CHEST_CARDS;
+      s.decks[d].push(list.findIndex((c) => c.effect.kind === 'jailFree'));
+    }
     log(s, `💀 ${pl.name} phá sản! Tài sản được trả về ngân hàng.`, 'warn');
   }
   pl.jailCards = [];
+  pl.rentFreeCards = 0;
   pl.money = 0;
   pl.bankrupt = true;
   pl.inJail = false;
@@ -594,23 +873,27 @@ function declareBankrupt(s: GameState, ev: GameEvent[], pl: PlayerState, credito
 
   const alive = activePlayers(s);
   if (alive.length <= 1) {
-    endGame(s, ev, alive[0]?.id ?? null, `${alive[0]?.name ?? '?'} là người trụ lại cuối cùng`);
+    endGame(s, ev, alive[0]?.id ?? null, 'bankrupt', `${alive[0]?.name ?? '?'} là người trụ lại cuối cùng`);
     return;
   }
+  if (checkInstantVictory(s, ev)) return;
   if (currentPlayer(s).id === pl.id) {
     s.auction = null;
-    nextTurn(s);
+    nextTurn(s, ev);
   }
 }
 
-export function endGame(s: GameState, ev: GameEvent[], winnerId: string | null, reason: string) {
+export function endGame(s: GameState, ev: GameEvent[], winnerId: string | null, winKind: WinKind, reason: string) {
   s.phase = 'gameOver';
   s.winner = winnerId;
+  s.winKind = winKind;
   s.endReason = reason;
   s.trade = null;
   s.auction = null;
+  s.pendingCell = null;
   s.turnDeadline = null;
-  ev.push({ type: 'gameOver', winner: winnerId });
+  s.animLockUntil = null;
+  ev.push({ type: 'gameOver', winner: winnerId, winKind, reason });
   log(s, `🏆 ${nameOf(s, winnerId)} chiến thắng! (${reason})`, 'win');
 }
 
@@ -618,7 +901,13 @@ export function endGame(s: GameState, ev: GameEvent[], winnerId: string | null, 
 export function endByTime(s: GameState): GameEvent[] {
   const ev: GameEvent[] = [];
   const ranked = activePlayers(s).sort((a, b) => netWorth(s, b.id) - netWorth(s, a.id));
-  endGame(s, ev, ranked[0]?.id ?? null, `hết giờ – tổng tài sản cao nhất ${formatMoney(netWorth(s, ranked[0].id))}`);
+  endGame(
+    s,
+    ev,
+    ranked[0]?.id ?? null,
+    'time',
+    `hết giờ – tổng tài sản cao nhất ${formatMoney(netWorth(s, ranked[0].id))}`,
+  );
   s.seq++;
   return ev;
 }
@@ -628,19 +917,14 @@ function finishAuction(s: GameState, ev: GameEvent[]) {
   s.auction = null;
   const winner = getPlayer(s, a.highBidder);
   if (winner && a.highBid > 0 && winner.money >= a.highBid) {
-    buyProperty(s, ev, winner, a.cell, a.highBid);
+    buyPropertyWithLevel(s, ev, winner, a.cell, a.highBid, 0);
     log(s, `🔨 ${winner.name} thắng đấu giá ${BOARD[a.cell].name} với ${formatMoney(a.highBid)}.`, 'money');
   } else {
     log(s, `🔨 Không ai mua ${BOARD[a.cell].name}.`);
   }
   ev.push({ type: 'auction', status: 'end', cell: a.cell });
-  finishMoveAfterDecision(s);
-}
-
-function finishMoveAfterDecision(s: GameState) {
-  s.pendingBuy = null;
-  const pl = currentPlayer(s);
-  s.phase = s.extraRoll && !pl.inJail && !pl.bankrupt ? 'preRoll' : 'postRoll';
+  s.phase = 'preRoll';
+  resolvePostAction(s, ev);
 }
 
 function auctionMaybeEnd(s: GameState, ev: GameEvent[]) {
@@ -649,7 +933,7 @@ function auctionMaybeEnd(s: GameState, ev: GameEvent[]) {
   if (bidders.length === 0 || (bidders.length === 1 && a.highBidder === bidders[0].id)) finishAuction(s, ev);
 }
 
-/** Xử lý các mốc thời gian (đấu giá, giao dịch hết hạn). Trả về events nếu có thay đổi. */
+/** Xử lý các mốc thời gian (đấu giá, giao dịch hết hạn). */
 export function tick(s: GameState, now: number): GameEvent[] | null {
   if (s.phase === 'gameOver') return null;
   const ev: GameEvent[] = [];
@@ -670,7 +954,6 @@ export function tick(s: GameState, now: number): GameEvent[] | null {
 
 // ----------------------------------------------------------------- ai đang phải hành động
 
-/** người cần hành động tiếp theo (để tính đồng hồ lượt). null = đang đấu giá (đồng hồ riêng) */
 export function actorId(s: GameState): string | null {
   if (s.phase === 'gameOver') return null;
   if (s.debts.length) return s.debts[0].debtor;
@@ -692,12 +975,12 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
   const debt = s.debts[0];
   const inDebt = !!debt && debt.debtor === playerId;
 
-  // khi có nợ chưa trả, chỉ người nợ được thao tác thanh lý
   if (debt) {
     const anyone = ['resign', 'rejectTrade', 'cancelTrade'];
     const debtorOnly = ['sell', 'mortgage', 'payDebt', 'bankrupt'];
-    if (!anyone.includes(a.type) && !(inDebt && debtorOnly.includes(a.type)))
+    if (!anyone.includes(a.type) && !(inDebt && debtorOnly.includes(a.type))) {
       return fail(`Đang chờ ${nameOf(s, debt.debtor)} thanh toán khoản nợ`);
+    }
   }
 
   switch (a.type) {
@@ -708,13 +991,13 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
       break;
     }
     case 'payJail': {
-      if (!isCurrent || s.phase !== 'preRoll' || !pl.inJail) return fail('Không thể nộp phạt lúc này');
-      if (pl.money < JAIL_FINE) return fail('Không đủ tiền nộp phạt');
-      addMoney(s, ev, pl, -JAIL_FINE);
+      if (!isCurrent || s.phase !== 'preRoll' || !pl.inJail) return fail('Không thể nộp bảo lãnh lúc này');
+      if (pl.money < JAIL_FINE) return fail('Không đủ tiền bảo lãnh');
+      addMoney(s, ev, pl, -JAIL_FINE, 'Bảo lãnh ra tù');
       pl.inJail = false;
       pl.jailTurns = 0;
       ev.push({ type: 'freed', playerId: pl.id });
-      log(s, `${pl.name} nộp phạt ${formatMoney(JAIL_FINE)} để ra tù.`, 'jail');
+      log(s, `${pl.name} nộp bảo lãnh ${formatMoney(JAIL_FINE)} để ra tù.`, 'jail');
       break;
     }
     case 'useJailCard': {
@@ -726,52 +1009,115 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
       pl.inJail = false;
       pl.jailTurns = 0;
       ev.push({ type: 'freed', playerId: pl.id });
-      log(s, `${pl.name} dùng Thẻ Ra Tù Miễn Phí.`, 'jail');
+      log(s, `${pl.name} dùng Thẻ Ra Khám Miễn Phí.`, 'jail');
       break;
     }
     case 'buy': {
-      if (!isCurrent || s.phase !== 'awaitBuy' || s.pendingBuy == null) return fail('Không thể mua lúc này');
-      const price = BOARD[s.pendingBuy].price!;
-      if (pl.money < price) return fail('Không đủ tiền – hãy thế chấp hoặc bán nhà để có tiền');
-      buyProperty(s, ev, pl, s.pendingBuy, price);
-      finishMoveAfterDecision(s);
+      if (!isCurrent || s.phase !== 'awaitBuy' || s.pendingCell == null) return fail('Không thể mua lúc này');
+      const cell = s.pendingCell;
+      const level = (a.level ?? 0) as 0 | 1 | 2 | 3;
+      const err = canBuyLevel(s, playerId, cell, level);
+      if (err) return fail(err);
+      const total = buyTotalCost(cell, level);
+      buyPropertyWithLevel(s, ev, pl, cell, total, level);
+      s.pendingCell = null;
+      s.phase = 'preRoll';
+      resolvePostAction(s, ev);
+      break;
+    }
+    case 'upgrade': {
+      if (!isCurrent || s.phase !== 'awaitUpgrade' || s.pendingCell == null) return fail('Không thể nâng cấp lúc này');
+      const cell = s.pendingCell;
+      const err = canUpgradeTo(s, playerId, cell, a.level);
+      if (err) return fail(err);
+      const before = winProgress(s, pl.id);
+      const prop = s.props[cell]!;
+      const c = BOARD[cell];
+      const delta = a.level - prop.houses;
+      const cost = delta * c.houseCost!;
+      applyHouseDelta(s, prop, a.level);
+      ev.push({ type: 'build', cell, houses: a.level });
+      addMoney(
+        s,
+        ev,
+        pl,
+        -cost,
+        a.level === 5 ? `Xây Khách Sạn ${c.name}` : `Nâng cấp ${c.name} (${a.level} nhà)`,
+      );
+      log(
+        s,
+        `🏗️ ${pl.name} nâng cấp ${c.name} lên ${a.level === 5 ? 'Khách Sạn' : a.level + ' nhà'} (${formatMoney(cost)}).`,
+        'money',
+      );
+      emitNearWinIfCrossed(s, ev, pl.id, before);
+      s.pendingCell = null;
+      s.phase = 'preRoll';
+      resolvePostAction(s, ev);
       break;
     }
     case 'decline': {
-      if (!isCurrent || s.phase !== 'awaitBuy' || s.pendingBuy == null) return fail('Không thể bỏ qua lúc này');
-      const cell = s.pendingBuy;
-      if (s.options.auction) {
+      if (!isCurrent || s.pendingCell == null || (s.phase !== 'awaitBuy' && s.phase !== 'awaitUpgrade')) {
+        return fail('Không thể bỏ qua lúc này');
+      }
+      const cell = s.pendingCell;
+      if (s.phase === 'awaitBuy' && s.options.auction) {
         s.phase = 'auction';
         s.auction = { cell, highBid: 0, highBidder: null, passed: [], endsAt: now + AUCTION_FIRST_MS };
-        s.pendingBuy = null;
+        s.pendingCell = null;
         ev.push({ type: 'auction', status: 'start', cell });
         log(s, `🔨 ${pl.name} không mua ${BOARD[cell].name} – bắt đầu đấu giá!`);
       } else {
-        log(s, `${pl.name} không mua ${BOARD[cell].name}.`);
-        finishMoveAfterDecision(s);
+        log(s, s.phase === 'awaitBuy' ? `${pl.name} không mua ${BOARD[cell].name}.` : `${pl.name} giữ nguyên cấp nhà ở ${BOARD[cell].name}.`);
+        s.pendingCell = null;
+        s.phase = 'preRoll';
+        resolvePostAction(s, ev);
       }
       break;
     }
-    case 'endTurn': {
-      if (!isCurrent) return fail('Chưa tới lượt bạn');
-      if (s.phase !== 'postRoll') return fail(s.phase === 'preRoll' ? 'Bạn cần tung xúc xắc trước' : 'Chưa thể kết thúc lượt');
-      nextTurn(s);
+    case 'chooseFestival': {
+      if (!isCurrent || s.phase !== 'awaitFestival') return fail('Không thể chọn ô Lễ Hội lúc này');
+      const p = s.props[a.cell];
+      if (!p || p.owner !== playerId) return fail('Hãy chọn một mảnh đất của chính bạn');
+      if (p.mortgaged) return fail('Ô đang thế chấp không mở Lễ Hội được');
+      if (p.festival) return fail('Ô này đang có Lễ Hội rồi');
+      p.festival = true;
+      ev.push({ type: 'festivalSet', playerId: pl.id, cell: a.cell });
+      log(s, `🎉 ${pl.name} mở Lễ Hội (×2 tiền thuê) tại ${BOARD[a.cell].name}!`, 'corner');
+      s.phase = 'preRoll';
+      resolvePostAction(s, ev);
+      break;
+    }
+    case 'chooseAirport': {
+      if (!isCurrent || s.phase !== 'awaitAirport') return fail('Không thể chọn điểm đến Sân Bay lúc này');
+      if (!Number.isInteger(a.cell) || a.cell < 0 || a.cell >= BOARD_SIZE || a.cell === AIRPORT_INDEX) {
+        return fail('Điểm đến không hợp lệ');
+      }
+      ev.push({ type: 'move', playerId: pl.id, from: AIRPORT_INDEX, to: a.cell, steps: 0, mode: 'fly' });
+      pl.position = a.cell;
+      log(s, `✈️ ${pl.name} bay thẳng từ Sân Bay tới ${BOARD[a.cell].name}!`, 'corner');
+      s.phase = 'preRoll';
+      landOn(s, ev, rng, pl);
+      resolvePostAction(s, ev);
       break;
     }
     case 'build': {
-      if (!isCurrent || !['preRoll', 'postRoll'].includes(s.phase)) return fail('Chỉ được xây trong lượt của bạn');
+      if (!isCurrent || s.phase !== 'preRoll') return fail('Chỉ được xây thêm trong lượt của bạn trước khi tung');
       const err = canBuild(s, playerId, a.cell);
       if (err) return fail(err);
+      const before = winProgress(s, pl.id);
       const p = s.props[a.cell]!;
       const c = BOARD[a.cell];
-      if (p.houses === 4) {
-        s.hotelsLeft--;
-        s.housesLeft += 4;
-      } else s.housesLeft--;
-      p.houses++;
-      addMoney(s, ev, pl, -c.houseCost!);
-      ev.push({ type: 'build', cell: a.cell, houses: p.houses });
-      log(s, `🏗️ ${pl.name} xây ${p.houses === 5 ? 'khách sạn' : 'nhà thứ ' + p.houses} ở ${c.name} (${formatMoney(c.houseCost!)}).`, 'money');
+      const nextLv = p.houses + 1;
+      applyHouseDelta(s, p, nextLv);
+      ev.push({ type: 'build', cell: a.cell, houses: nextLv });
+      addMoney(s, ev, pl, -c.houseCost!, nextLv === 5 ? `Xây Khách Sạn ${c.name}` : `Xây nhà ${c.name}`);
+      log(
+        s,
+        `🏗️ ${pl.name} xây ${nextLv === 5 ? 'Khách Sạn' : 'nhà thứ ' + nextLv} ở ${c.name} (${formatMoney(c.houseCost!)}).`,
+        'money',
+      );
+      emitNearWinIfCrossed(s, ev, pl.id, before);
+      checkInstantVictory(s, ev);
       break;
     }
     case 'sell': {
@@ -789,14 +1135,16 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
       break;
     }
     case 'unmortgage': {
-      if (!isCurrent || !['preRoll', 'postRoll', 'awaitBuy'].includes(s.phase)) return fail('Chỉ được chuộc trong lượt của bạn');
+      if (!isCurrent || !['preRoll', 'awaitBuy', 'awaitUpgrade'].includes(s.phase)) {
+        return fail('Chỉ được chuộc sổ trong lượt của bạn');
+      }
       const err = canUnmortgage(s, playerId, a.cell);
       if (err) return fail(err);
       const cost = unmortgageCost(a.cell);
       s.props[a.cell]!.mortgaged = false;
-      addMoney(s, ev, pl, -cost);
+      addMoney(s, ev, pl, -cost, `Chuộc sổ ${BOARD[a.cell].name}`);
       ev.push({ type: 'mortgage', cell: a.cell, mortgaged: false });
-      log(s, `${pl.name} chuộc ${BOARD[a.cell].name} (${formatMoney(cost)}).`, 'money');
+      log(s, `${pl.name} chuộc sổ ${BOARD[a.cell].name} (${formatMoney(cost)}).`, 'money');
       break;
     }
     case 'bid': {
@@ -828,11 +1176,12 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
       if (s.phase === 'auction') return fail('Đang đấu giá');
       const to = getPlayer(s, a.to);
       if (!to || to.bankrupt || to.id === pl.id) return fail('Đối tác không hợp lệ');
-      const offer = sanitizeBundle(a.offer),
-        request = sanitizeBundle(a.request);
+      const offer = sanitizeBundle(a.offer);
+      const request = sanitizeBundle(a.request);
       if (!offer || !request) return fail('Dữ liệu giao dịch không hợp lệ');
-      if (!offer.money && !offer.props.length && !offer.jailCards && !request.money && !request.props.length && !request.jailCards)
+      if (!offer.money && !offer.props.length && !offer.jailCards && !request.money && !request.props.length && !request.jailCards) {
         return fail('Giao dịch trống');
+      }
       const e1 = validateBundle(s, pl, offer) || validateBundle(s, to, request);
       if (e1) return fail(e1);
       s.trade = { id: ++s.tradeCounter, from: pl.id, to: to.id, offer, request, expiresAt: now + TRADE_TIMEOUT_MS };
@@ -844,6 +1193,8 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
       const t = s.trade;
       if (!t || t.to !== playerId) return fail('Không có đề nghị nào cho bạn');
       const from = getPlayer(s, t.from)!;
+      const bFrom = winProgress(s, from.id);
+      const bTo = winProgress(s, pl.id);
       const e1 = validateBundle(s, from, t.offer) || validateBundle(s, pl, t.request);
       if (e1) {
         s.trade = null;
@@ -856,6 +1207,9 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
       s.trade = null;
       ev.push({ type: 'trade', status: 'accepted' });
       log(s, `✅ ${pl.name} chấp nhận giao dịch với ${from.name}.`, 'trade');
+      emitNearWinIfCrossed(s, ev, from.id, bFrom);
+      emitNearWinIfCrossed(s, ev, pl.id, bTo);
+      checkInstantVictory(s, ev);
       break;
     }
     case 'rejectTrade': {
@@ -878,10 +1232,14 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
       if (!inDebt) return fail('Bạn không có khoản nợ nào');
       if (pl.money < debt.amount) return fail(`Còn thiếu ${formatMoney(debt.amount - pl.money)}`);
       s.debts.shift();
-      addMoney(s, ev, pl, -debt.amount);
+      addMoney(s, ev, pl, -debt.amount, debt.reason);
       const cr = getPlayer(s, debt.creditor);
-      if (cr && !cr.bankrupt) addMoney(s, ev, cr, debt.amount);
+      if (cr && !cr.bankrupt) addMoney(s, ev, cr, debt.amount, debt.reason);
       log(s, `${pl.name} đã trả xong ${formatMoney(debt.amount)} cho ${nameOf(s, debt.creditor)} (${debt.reason}).`, 'money');
+      if (s.debts.length === 0) {
+        s.phase = 'preRoll';
+        resolvePostAction(s, ev);
+      }
       break;
     }
     case 'bankrupt': {
@@ -897,6 +1255,7 @@ export function applyAction(s: GameState, playerId: string, a: Action, rng: Rng,
     default:
       return fail('Hành động không hợp lệ');
   }
+
   s.seq++;
   return { ok: true, events: ev };
 }
@@ -907,14 +1266,18 @@ function sanitizeBundle(b: unknown): TradeBundle | null {
   const money = Number(o.money ?? 0);
   const jailCards = Number(o.jailCards ?? 0);
   const props = Array.isArray(o.props) ? o.props.map(Number) : [];
-  if (!Number.isFinite(money) || !Number.isFinite(jailCards) || props.some((x) => !Number.isInteger(x) || x < 0 || x >= 40))
+  if (
+    !Number.isFinite(money) ||
+    !Number.isFinite(jailCards) ||
+    props.some((x) => !Number.isInteger(x) || x < 0 || x >= BOARD_SIZE)
+  ) {
     return null;
+  }
   return { money: Math.floor(money), jailCards: Math.floor(jailCards), props };
 }
 
 // ----------------------------------------------------------------- tự động hành động khi hết giờ
 
-/** Hành động hợp lý, an toàn khi người chơi hết thời gian (không mua đất, ưu tiên thế chấp trước khi bán nhà) */
 export function timeoutAction(s: GameState, playerId: string): Action | null {
   const pl = getPlayer(s, playerId);
   if (!pl || pl.bankrupt || s.phase === 'gameOver') return null;
@@ -925,31 +1288,31 @@ export function timeoutAction(s: GameState, playerId: string): Action | null {
     case 'preRoll':
       return { type: 'roll' };
     case 'awaitBuy':
+    case 'awaitUpgrade':
       return { type: 'decline' };
-    case 'postRoll':
-      return { type: 'endTurn' };
+    case 'awaitFestival': {
+      const choices = eligibleFestivalCells(s, playerId);
+      return choices.length > 0 ? { type: 'chooseFestival', cell: choices[0] } : null;
+    }
+    case 'awaitAirport':
+      return { type: 'chooseAirport', cell: START_INDEX };
     default:
       return null;
   }
 }
 
-/** một bước thanh lý để trả nợ `amount` */
 export function liquidationStep(s: GameState, playerId: string, amount: number): Action {
   const pl = getPlayer(s, playerId)!;
   if (pl.money >= amount) return { type: 'payDebt' };
   if (liquidationValue(s, playerId) < amount) return { type: 'bankrupt' };
   const owned = ownedBy(s, playerId);
-  // 1) thế chấp ô lẻ (không thuộc bộ đủ màu) giá thấp trước
   const mortgageable = owned
     .filter((i) => !canMortgage(s, playerId, i))
-    .sort((a, b) => {
-      const ga = BOARD[a].group && ownsGroup(s, playerId, BOARD[a].group!) ? 1 : 0;
-      const gb = BOARD[b].group && ownsGroup(s, playerId, BOARD[b].group!) ? 1 : 0;
-      return ga - gb || BOARD[a].price! - BOARD[b].price!;
-    });
+    .sort((a, b) => (BOARD[a].price ?? 0) - (BOARD[b].price ?? 0));
   if (mortgageable.length) return { type: 'mortgage', cell: mortgageable[0] };
-  // 2) bán nhà (đều)
-  const sellable = owned.filter((i) => !canSell(s, playerId, i)).sort((a, b) => BOARD[a].houseCost! - BOARD[b].houseCost!);
+  const sellable = owned
+    .filter((i) => !canSell(s, playerId, i))
+    .sort((a, b) => (BOARD[a].houseCost ?? 0) - (BOARD[b].houseCost ?? 0));
   if (sellable.length) return { type: 'sell', cell: sellable[0] };
   return { type: 'bankrupt' };
 }

@@ -5,7 +5,7 @@ import type { DeckKind, TokenKey } from '../../shared/types';
 export type DrawerTab = null | 'chat' | 'log' | 'props';
 export type PopoverKind = null | 'audio' | 'settings' | 'fairLobby';
 export type ModalKind = null | 'trade' | 'fair' | 'gameover' | 'help';
-export type CameraPreset = 'overview' | 'low' | 'top';
+export type CameraPreset = 'overview' | 'follow' | 'top';
 
 export interface ToastItem {
   id: number;
@@ -40,6 +40,13 @@ export interface TurnBanner {
   name: string;
   color: string;
   turnNo: number;
+  extraRoll?: boolean;
+}
+
+export interface CornerBanner {
+  kind: 'startGift' | 'jail' | 'festival' | 'airport' | 'nearWin' | 'rentFree';
+  title: string;
+  subtitle: string;
 }
 
 export interface AppState {
@@ -61,9 +68,12 @@ export interface AppState {
   bgmEnabled: boolean;
   bgmVolume: number;
   bgmStatus: BgmStatus;
+  bgmTrackTitle: string;
   cameraPreset: CameraPreset;
   cardBanner: CardBanner | null;
   turnBanner: TurnBanner | null;
+  cornerBanner: CornerBanner | null;
+  copiedLinkAt: number;
   isAnimating: boolean;
   animLabel: string;
   toasts: ToastItem[];
@@ -191,11 +201,14 @@ const state: AppState = {
   sfxVolume: parseVolDefault(safeGet(localStorage, LS_SFX_VOL), 68),
   voiceEnabled: parseBoolDefault(safeGet(localStorage, LS_VOICE_ON), true),
   bgmEnabled: parseBoolDefault(safeGet(localStorage, LS_BGM_ON), true),
-  bgmVolume: parseVolDefault(safeGet(localStorage, LS_BGM_VOL), 24),
+  bgmVolume: parseVolDefault(safeGet(localStorage, LS_BGM_VOL), 28),
   bgmStatus: 'idle',
+  bgmTrackTitle: '',
   cameraPreset: 'overview',
   cardBanner: null,
   turnBanner: null,
+  cornerBanner: null,
+  copiedLinkAt: 0,
   isAnimating: false,
   animLabel: '',
   toasts: [],
@@ -214,6 +227,7 @@ let bubbleSeq = 0;
 let cardTimer: number | null = null;
 let cardFlipTimer: number | null = null;
 let turnBannerTimer: number | null = null;
+let cornerBannerTimer: number | null = null;
 const listeners = new Set<Listener>();
 
 export const store = {
@@ -286,6 +300,25 @@ export const store = {
     if (state.openPopover === 'audio') {
       this.emit('popover');
     }
+  },
+
+  setBgmTrackTitle(title: string): void {
+    if (state.bgmTrackTitle === title) return;
+    state.bgmTrackTitle = title;
+    if (state.openPopover === 'audio') {
+      this.emit('popover');
+    }
+  },
+
+  markLinkCopied(): void {
+    state.copiedLinkAt = Date.now();
+    this.emit('all');
+    window.setTimeout(() => {
+      if (Date.now() - state.copiedLinkAt >= 2100) {
+        state.copiedLinkAt = 0;
+        this.emit('all');
+      }
+    }, 2200);
   },
 
   setSelectedCell(cell: number | null): void {
@@ -367,6 +400,17 @@ export const store = {
     turnBannerTimer = window.setTimeout(() => {
       turnBannerTimer = null;
       state.turnBanner = null;
+      this.emit('banner');
+    }, ms);
+  },
+
+  showCornerBanner(banner: CornerBanner, ms = 1650): void {
+    state.cornerBanner = banner;
+    if (cornerBannerTimer !== null) window.clearTimeout(cornerBannerTimer);
+    this.emit('banner');
+    cornerBannerTimer = window.setTimeout(() => {
+      cornerBannerTimer = null;
+      state.cornerBanner = null;
       this.emit('banner');
     }, ms);
   },

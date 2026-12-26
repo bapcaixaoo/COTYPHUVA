@@ -1,10 +1,20 @@
-import type { FairLogEntry, RollPurpose } from './fair';
+import type { FairLogEntry } from './fair';
 
-export type Phase = 'preRoll' | 'awaitBuy' | 'postRoll' | 'auction' | 'gameOver';
+export type Phase =
+  | 'preRoll'
+  | 'awaitBuy'
+  | 'awaitUpgrade'
+  | 'awaitFestival'
+  | 'awaitAirport'
+  | 'awaitDebt'
+  | 'auction'
+  | 'gameOver';
+
+export type WinKind = 'monopoly3' | 'hotels6' | 'beaches4' | 'bankrupt' | 'time';
 export type TokenKey = 'fox' | 'duck' | 'panda' | 'penguin';
 export type DeckKind = 'chance' | 'chest';
 
-export const PLAYER_COLORS = ['#ef5350', '#f59e0b', '#10b981', '#3b82f6'];
+export const PLAYER_COLORS = ['#ef4444', '#f59e0b', '#10b981', '#3b82f6'];
 export const TOKENS: TokenKey[] = ['fox', 'duck', 'panda', 'penguin'];
 export const TOKEN_NAMES: Record<TokenKey, string> = {
   fox: 'Cáo Cam',
@@ -23,6 +33,7 @@ export interface PlayerState {
   inJail: boolean;
   jailTurns: number;
   jailCards: DeckKind[];
+  rentFreeCards: number;
   bankrupt: boolean;
   connected: boolean;
 }
@@ -32,6 +43,8 @@ export interface PropState {
   /** 0-4 nhà, 5 = khách sạn */
   houses: number;
   mortgaged: boolean;
+  /** ô đang mở Lễ Hội (×2 tiền thuê) */
+  festival: boolean;
 }
 
 export interface Debt {
@@ -73,7 +86,7 @@ export interface GameOptions {
 }
 
 export const DEFAULT_OPTIONS: GameOptions = {
-  startMoney: 1500,
+  startMoney: 2000,
   turnSeconds: 60,
   auction: false,
   timeLimitMin: 0,
@@ -82,7 +95,7 @@ export const DEFAULT_OPTIONS: GameOptions = {
 export interface LogEntry {
   t: number;
   text: string;
-  kind?: 'info' | 'money' | 'card' | 'jail' | 'trade' | 'warn' | 'win';
+  kind?: 'info' | 'money' | 'card' | 'jail' | 'trade' | 'warn' | 'win' | 'corner';
 }
 
 export interface LastCard {
@@ -103,7 +116,7 @@ export interface GameState {
   dice: [number, number] | null;
   doublesCount: number;
   extraRoll: boolean;
-  pendingBuy: number | null;
+  pendingCell: number | null;
   decks: Record<DeckKind, number[]>;
   lastCard: LastCard | null;
   debts: Debt[];
@@ -113,19 +126,24 @@ export interface GameState {
   log: LogEntry[];
   turnNo: number;
   winner: string | null;
+  winKind: WinKind | null;
   endReason: string | null;
   options: GameOptions;
   startedAt: number;
   endsAt: number | null;
   turnDeadline: number | null;
+  /** server khoá tạm đồng hồ lượt trong khi client phát hiệu ứng (tối đa 10s) */
+  animLockUntil: number | null;
   fair: { commit: string; clientSeed: string; count: number; recent: FairLogEntry[] };
 }
 
 export type Action =
   | { type: 'roll' }
-  | { type: 'buy' }
+  | { type: 'buy'; level?: 0 | 1 | 2 | 3 }
+  | { type: 'upgrade'; level: 1 | 2 | 3 | 4 | 5 }
   | { type: 'decline' }
-  | { type: 'endTurn' }
+  | { type: 'chooseFestival'; cell: number }
+  | { type: 'chooseAirport'; cell: number }
   | { type: 'payJail' }
   | { type: 'useJailCard' }
   | { type: 'build'; cell: number }
@@ -143,11 +161,23 @@ export type Action =
   | { type: 'resign' };
 
 export type GameEvent =
-  | { type: 'dice'; playerId: string; d: [number, number]; purpose?: 'utility' }
-  | { type: 'move'; playerId: string; from: number; to: number; steps: number; mode: 'walk' | 'jump' }
+  | { type: 'dice'; playerId: string; d: [number, number] }
+  | { type: 'move'; playerId: string; from: number; to: number; steps: number; mode: 'walk' | 'jump' | 'fly'; passedGo?: boolean }
+  | { type: 'passGo'; playerId: string; amount: number }
   | { type: 'card'; deck: DeckKind; text: string; playerId: string }
-  | { type: 'money'; playerId: string; delta: number }
-  | { type: 'buy'; playerId: string; cell: number }
+  | {
+      type: 'corner';
+      corner: 'startGift' | 'jail' | 'festival' | 'airport';
+      playerId: string;
+      giftKind?: 'cash' | 'upgrade' | 'rentFree' | 'festival';
+      cell?: number;
+      amount?: number;
+      label?: string;
+    }
+  | { type: 'festivalSet'; playerId: string; cell: number }
+  | { type: 'rentFreeUsed'; playerId: string; cell: number; saved: number }
+  | { type: 'money'; playerId: string; delta: number; reason?: string }
+  | { type: 'buy'; playerId: string; cell: number; level: number }
   | { type: 'build'; cell: number; houses: number }
   | { type: 'sell'; cell: number; houses: number }
   | { type: 'mortgage'; cell: number; mortgaged: boolean }
@@ -156,10 +186,12 @@ export type GameEvent =
   | { type: 'bankrupt'; playerId: string }
   | { type: 'trade'; status: 'proposed' | 'accepted' | 'rejected' | 'cancelled' | 'expired' }
   | { type: 'auction'; status: 'start' | 'bid' | 'end'; cell: number }
-  | { type: 'gameOver'; winner: string | null };
+  | { type: 'nearWin'; playerId: string; label: string }
+  | { type: 'turnChange'; nextPlayerId: string; turnNo: number; extraRoll?: boolean }
+  | { type: 'gameOver'; winner: string | null; winKind: WinKind; reason: string };
 
 export interface Rng {
-  draw(purpose: RollPurpose, ranges: number[], label: (values: number[]) => string): number[];
+  draw(purpose: FairLogEntry['purpose'], ranges: number[], label: (values: number[]) => string): number[];
 }
 
 export interface ActionResult {

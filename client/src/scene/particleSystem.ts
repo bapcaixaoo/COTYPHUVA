@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-type SpriteKind = 'smoke' | 'star' | 'spark' | 'circle' | 'flare' | 'magic';
+type SpriteKind = 'smoke' | 'star' | 'spark' | 'circle' | 'flare' | 'magic' | 'twirl';
 
 const SPRITE_FILES: Record<SpriteKind, string> = {
   smoke: '/assets/kenney/particles/smoke_04.png',
@@ -9,6 +9,7 @@ const SPRITE_FILES: Record<SpriteKind, string> = {
   circle: '/assets/kenney/particles/circle_05.png',
   flare: '/assets/kenney/particles/flare_01.png',
   magic: '/assets/kenney/particles/magic_03.png',
+  twirl: '/assets/kenney/particles/twirl_02.png',
 };
 
 interface ParticleSlot {
@@ -27,7 +28,7 @@ interface ParticleSlot {
   spin: number;
 }
 
-const POOL_SIZE = 48;
+const POOL_SIZE = 72;
 
 export class ParticleSystem {
   readonly group = new THREE.Group();
@@ -312,6 +313,72 @@ export class ParticleSystem {
         additive: true,
       });
     }
+  }
+
+  emitFireworksBurst(x: number, y: number, z: number): void {
+    const colors = ['#fde047', '#fb7185', '#38bdf8', '#a78bfa', '#34d399', '#fb923c'];
+    for (let i = 0; i < 20; i++) {
+      const ang = (i / 20) * Math.PI * 2 + Math.random() * 0.25;
+      const spd = 1.0 + Math.random() * 1.9;
+      this.spawn({
+        kind: i % 4 === 0 ? 'flare' : i % 2 === 0 ? 'star' : 'spark',
+        x,
+        y: y + 0.65,
+        z,
+        vx: Math.cos(ang) * spd,
+        vy: 2.0 + Math.random() * 1.9,
+        vz: Math.sin(ang) * spd,
+        gravity: -3.1,
+        color: colors[i % colors.length],
+        startScale: 0.44,
+        endScale: 0.08,
+        durationMs: 760 + Math.random() * 260,
+        opacity: 0.96,
+        additive: true,
+      });
+    }
+  }
+
+  emitStartGiftBurst(x: number, y: number, z: number): void {
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      const spd = 0.8 + Math.random() * 1.4;
+      this.spawn({
+        kind: i % 3 === 0 ? 'twirl' : i % 2 === 0 ? 'magic' : 'star',
+        x,
+        y: y + 0.4,
+        z,
+        vx: Math.cos(ang) * spd,
+        vy: 1.9 + Math.random() * 1.4,
+        vz: Math.sin(ang) * spd,
+        gravity: -2.4,
+        color: i % 2 === 0 ? '#fde047' : '#34d399',
+        startScale: 0.42,
+        endScale: 0.12,
+        durationMs: 720 + Math.random() * 240,
+        opacity: 0.95,
+        additive: true,
+      });
+    }
+  }
+
+  emitFlightTrail(x: number, y: number, z: number): void {
+    this.spawn({
+      kind: Math.random() > 0.4 ? 'spark' : 'circle',
+      x: x + (Math.random() - 0.5) * 0.12,
+      y: y - 0.08,
+      z: z + (Math.random() - 0.5) * 0.12,
+      vx: (Math.random() - 0.5) * 0.25,
+      vy: 0.2,
+      vz: (Math.random() - 0.5) * 0.25,
+      gravity: -0.35,
+      color: Math.random() > 0.5 ? '#bae6fd' : '#ffffff',
+      startScale: 0.28,
+      endScale: 0.06,
+      durationMs: 420,
+      opacity: 0.85,
+      additive: true,
+    });
   }
 
   /** Cập nhật vị trí/độ mờ các hạt; trả về true nếu còn hạt đang sống (frameloop="demand") */

@@ -1,14 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { BOARD, MAX_HOTELS, MAX_HOUSES } from '../shared/board';
 import {
-  applyAction,
-  createGame,
+  AIRPORT_INDEX,
+  BOARD,
+  BOARD_SIZE,
+  FESTIVAL_INDEX,
+  JAIL_INDEX,
+  MAX_HOTELS,
+  MAX_HOUSES,
+  START_INDEX,
+  buyTotalCost,
+} from '../shared/board';
+import {
   actorId,
+  applyAction,
+  canBuild,
+  canBuyLevel,
+  canUpgradeTo,
+  createGame,
+  currentPlayer,
+  rentFor,
   tick,
   timeoutAction,
-  rentFor,
-  canBuild,
-  currentPlayer,
+  winProgress,
 } from '../shared/engine';
 import { DEFAULT_OPTIONS, PLAYER_COLORS, TOKENS, type Action, type GameState, type Rng } from '../shared/types';
 import { FairRng, newServerSeed } from '../server/fairRng';
@@ -25,15 +38,14 @@ function mkGame(n = 2, opts = {}) {
   return { state, rng };
 }
 
-/** dice cố định để test từng luật */
 function fixedRng(seq: number[][]): Rng {
   let k = 0;
   return { draw: (_p, ranges) => (seq[k++] ?? ranges.map(() => 0)) };
 }
 
 function invariants(s: GameState) {
-  let houses = 0,
-    hotels = 0;
+  let houses = 0;
+  let hotels = 0;
   for (const p of s.props) {
     if (!p) continue;
     if (p.houses === 5) hotels++;
@@ -43,10 +55,11 @@ function invariants(s: GameState) {
   }
   expect(houses + s.housesLeft).toBe(MAX_HOUSES);
   expect(hotels + s.hotelsLeft).toBe(MAX_HOTELS);
-  for (const pl of s.players) if (!pl.bankrupt) expect(pl.money).toBeGreaterThanOrEqual(0);
+  for (const pl of s.players) {
+    if (!pl.bankrupt) expect(pl.money).toBeGreaterThanOrEqual(0);
+  }
 }
 
-/** chính sách đơn giản phục vụ test invariants của engine (không thuộc production code) */
 function simpleTestPolicy(s: GameState, playerId: string): Action | null {
   const pl = s.players.find((p) => p.id === playerId);
   if (!pl || pl.bankrupt || s.phase === 'gameOver') return null;
@@ -59,20 +72,31 @@ function simpleTestPolicy(s: GameState, playerId: string): Action | null {
     return { type: 'passAuction' };
   }
   if (currentPlayer(s).id !== playerId) return null;
-  if (s.phase === 'awaitBuy' && s.pendingBuy !== null) {
-    const price = BOARD[s.pendingBuy].price ?? 0;
-    if (pl.money >= price + 50) return { type: 'buy' };
+  if (s.phase === 'awaitBuy' && s.pendingCell !== null) {
+    if (!canBuyLevel(s, playerId, s.pendingCell, 2) && pl.money >= buyTotalCost(s.pendingCell, 2) + 200) {
+      return { type: 'buy', level: 2 };
+    }
+    if (!canBuyLevel(s, playerId, s.pendingCell, 0)) {
+      return { type: 'buy', level: 0 };
+    }
+    return { type: 'decline' };
+  }
+  if (s.phase === 'awaitUpgrade' && s.pendingCell !== null) {
+    const h = s.props[s.pendingCell]!.houses;
+    const target = Math.min(5, h + 1) as 1 | 2 | 3 | 4 | 5;
+    if (!canUpgradeTo(s, playerId, s.pendingCell, target)) {
+      return { type: 'upgrade', level: target };
+    }
     return { type: 'decline' };
   }
   if (s.phase === 'preRoll') {
-    for (let i = 0; i < 40; i++) {
+    for (let i = 0; i < BOARD_SIZE; i++) {
       if (s.props[i]?.owner === playerId && BOARD[i].type === 'property' && !canBuild(s, playerId, i)) {
-        if (pl.money >= (BOARD[i].houseCost ?? 0) + 120) return { type: 'build', cell: i };
+        if (pl.money >= (BOARD[i].houseCost ?? 0) + 250) return { type: 'build', cell: i };
       }
     }
     return { type: 'roll' };
   }
-  if (s.phase === 'postRoll') return { type: 'endTurn' };
   return timeoutAction(s, playerId);
 }
 
@@ -80,7 +104,7 @@ function simulate(n: number, opts = {}) {
   const { state: s, rng } = mkGame(n, opts);
   let now = Date.now();
   let steps = 0;
-  while (s.phase !== 'gameOver' && steps < 20000) {
+  while (s.phase !== 'gameOver' && steps < 12000) {
     steps++;
     now += 500;
     tick(s, now);
@@ -98,90 +122,175 @@ function simulate(n: number, opts = {}) {
       break;
     }
     if (!acted) now += 10000;
-    if (s.turnNo > 600) break;
+    if (s.turnNo > 400) break;
   }
   return { s, steps };
 }
 
-describe('engine', () => {
-  it('tạo ván hợp lệ', () => {
+describe('engine 32-tile Vietnam', () => {
+  it('tạo ván 32 ô hợp lệ với tiền khởi đầu 2000K', () => {
     const { state } = mkGame(2);
-    expect(state.players.every((p) => p.money === 1500)).toBe(true);
+    expect(BOARD).toHaveLength(BOARD_SIZE);
+    expect(BOARD_SIZE).toBe(32);
+    expect(state.players.every((p) => p.money === 2000)).toBe(true);
     expect(state.decks.chance).toHaveLength(16);
-    expect(BOARD).toHaveLength(40);
+    expect(state.decks.chest).toHaveLength(16);
     expect(actorId(state)).toBe(state.players[state.current].id);
   });
 
-  it('mua đất, tiền thuê x2 khi đủ bộ, xây đều', () => {
-    const { state: s } = mkGame(2);
-    s.current = 0;
-    const me = s.players[0].id;
-    s.props[1]!.owner = me;
-    s.props[3]!.owner = me;
-    expect(rentFor(s, 1)).toBe(4);
-    expect(canBuild(s, me, 1)).toBeNull();
-    const rng = fixedRng([]);
-    expect(applyAction(s, me, { type: 'build', cell: 1 }, rng).ok).toBe(true);
-    expect(applyAction(s, me, { type: 'build', cell: 1 }, rng).ok).toBe(false);
-    expect(applyAction(s, me, { type: 'build', cell: 3 }, rng).ok).toBe(true);
-    expect(rentFor(s, 1)).toBe(10);
-    expect(applyAction(s, me, { type: 'mortgage', cell: 1 }, rng).ok).toBe(false);
-  });
-
-  it('3 lần đôi liên tiếp vào tù', () => {
+  it('mua đất trống kèm xây ngay 1–3 nhà (không cần đủ bộ màu) & tự qua lượt', () => {
     const { state: s } = mkGame(2);
     s.current = 0;
     const me = s.players[0].id;
     s.players[0].position = 0;
-    const rng = fixedRng([[4, 4], [4, 4], [4, 4]]);
-    applyAction(s, me, { type: 'roll' }, rng);
+    // Tung 1+2=3 -> Bến Tre (index 3, price 90, houseCost 50)
+    const rng = fixedRng([[0, 1]]);
+    const rRoll = applyAction(s, me, { type: 'roll' }, rng);
+    expect(rRoll.ok).toBe(true);
+    expect(s.phase).toBe('awaitBuy');
+    expect(s.pendingCell).toBe(3);
+
+    const rBuy = applyAction(s, me, { type: 'buy', level: 3 }, rng);
+    expect(rBuy.ok).toBe(true);
+    expect(s.props[3]!.owner).toBe(me);
+    expect(s.props[3]!.houses).toBe(3);
+    expect(s.players[0].money).toBe(2000 - (90 + 3 * 50));
+    expect(s.housesLeft).toBe(MAX_HOUSES - 3);
+    // Tự động chuyển sang lượt người chơi 2
+    expect(s.current).toBe(1);
     expect(s.phase).toBe('preRoll');
-    applyAction(s, me, { type: 'roll' }, rng);
-    expect(s.players[0].position).toBe(20);
-    applyAction(s, me, { type: 'roll' }, rng);
-    expect(s.players[0].inJail).toBe(true);
-    expect(s.players[0].position).toBe(10);
-    expect(s.phase).toBe('postRoll');
   });
 
-  it('nợ → thanh lý → phá sản', () => {
+  it('vào lại đất mình nâng lên 4 nhà và Khách Sạn (cấp 5) & kiểm tra kho nhà', () => {
+    const { state: s } = mkGame(2);
+    s.current = 0;
+    const me = s.players[0].id;
+    s.props[3]!.owner = me;
+    s.props[3]!.houses = 3;
+    s.housesLeft -= 3;
+    s.players[0].position = 1;
+    const rng = fixedRng([[0, 0]]); // 1+1=2 -> index 3 (đôi)
+    applyAction(s, me, { type: 'roll' }, rng);
+    expect(s.phase).toBe('awaitUpgrade');
+    expect(s.pendingCell).toBe(3);
+
+    const rUp = applyAction(s, me, { type: 'upgrade', level: 5 }, rng);
+    expect(rUp.ok).toBe(true);
+    expect(s.props[3]!.houses).toBe(5);
+    expect(s.hotelsLeft).toBe(MAX_HOTELS - 1);
+    expect(s.housesLeft).toBe(MAX_HOUSES);
+    // Vì đổ đôi nên giữ lượt để tung tiếp
+    expect(s.current).toBe(0);
+    expect(s.phase).toBe('preRoll');
+  });
+
+  it('4 ô góc: Start Gift, Nhà Tù, Lễ Hội, Sân Bay', () => {
+    // Start Gift (+400K)
+    const g1 = mkGame(2);
+    g1.state.current = 0;
+    g1.state.players[0].position = 30;
+    const rStart = applyAction(g1.state, g1.state.players[0].id, { type: 'roll' }, fixedRng([[0, 0], [0]])); // +2 -> 0, gift=0 (+400)
+    expect(rStart.ok).toBe(true);
+    expect(g1.state.players[0].position).toBe(START_INDEX);
+    expect(g1.state.players[0].money).toBe(2000 + 200 + 400);
+
+    // Nhà Tù (đáp thẳng ô 8)
+    const g2 = mkGame(2);
+    g2.state.current = 0;
+    g2.state.players[0].position = 6;
+    applyAction(g2.state, g2.state.players[0].id, { type: 'roll' }, fixedRng([[0, 0]])); // +2 -> 8
+    expect(g2.state.players[0].position).toBe(JAIL_INDEX);
+    expect(g2.state.players[0].inJail).toBe(true);
+
+    // Lễ Hội (×2 tiền thuê)
+    const g3 = mkGame(2);
+    g3.state.current = 0;
+    const me3 = g3.state.players[0].id;
+    g3.state.props[1]!.owner = me3;
+    g3.state.players[0].position = 14;
+    applyAction(g3.state, me3, { type: 'roll' }, fixedRng([[0, 0]])); // +2 -> 16
+    expect(g3.state.phase).toBe('awaitFestival');
+    const baseRent = rentFor(g3.state, 1);
+    const rFest = applyAction(g3.state, me3, { type: 'chooseFestival', cell: 1 }, fixedRng([]));
+    expect(rFest.ok).toBe(true);
+    expect(g3.state.props[1]!.festival).toBe(true);
+    expect(rentFor(g3.state, 1)).toBe(baseRent * 2);
+
+    // Sân Bay (bay tới ô bất kỳ)
+    const g4 = mkGame(2);
+    g4.state.current = 0;
+    const me4 = g4.state.players[0].id;
+    g4.state.players[0].position = 22;
+    applyAction(g4.state, me4, { type: 'roll' }, fixedRng([[0, 0]])); // +2 -> 24
+    expect(g4.state.phase).toBe('awaitAirport');
+    const rFly = applyAction(g4.state, me4, { type: 'chooseAirport', cell: 31 }, fixedRng([]));
+    expect(rFly.ok).toBe(true);
+    expect(g4.state.players[0].position).toBe(31);
+    expect(g4.state.phase).toBe('awaitBuy');
+    expect(FESTIVAL_INDEX).toBe(16);
+    expect(AIRPORT_INDEX).toBe(24);
+  });
+
+  it('Thẻ Miễn Tiền Thuê chặn tự động tiền thuê', () => {
     const { state: s } = mkGame(2);
     s.current = 0;
     const [a, b] = s.players;
-    s.props[39]!.owner = b.id;
-    s.props[39]!.houses = 5;
-    s.props[37]!.owner = b.id;
-    s.props[37]!.houses = 5;
-    s.hotelsLeft -= 2;
-    a.position = 33;
-    a.money = 100;
-    const rng = fixedRng([[1, 3]]);
-    applyAction(s, a.id, { type: 'roll' }, rng);
-    expect(s.debts).toHaveLength(1);
-    expect(applyAction(s, a.id, { type: 'endTurn' }, rng).ok).toBe(false);
-    const r = applyAction(s, a.id, { type: 'bankrupt' }, rng);
-    expect(r.ok).toBe(true);
-    expect(s.phase).toBe('gameOver');
-    expect(s.winner).toBe(b.id);
+    s.props[31]!.owner = b.id;
+    s.props[31]!.houses = 5;
+    a.rentFreeCards = 1;
+    a.position = 29;
+    const res = applyAction(s, a.id, { type: 'roll' }, fixedRng([[0, 0]])); // +2 -> 31
+    expect(res.ok).toBe(true);
+    expect(a.rentFreeCards).toBe(0);
+    expect(a.money).toBe(2000);
+    expect(s.debts).toHaveLength(0);
   });
 
-  it('giao dịch đất + tiền', () => {
-    const { state: s } = mkGame(2);
-    const [a, b] = s.players;
-    s.props[1]!.owner = a.id;
-    s.props[3]!.owner = b.id;
-    const rng = fixedRng([]);
-    const r = applyAction(
-      s,
-      a.id,
-      { type: 'proposeTrade', to: b.id, offer: { money: 100, props: [1], jailCards: 0 }, request: { money: 0, props: [3], jailCards: 0 } },
-      rng,
-    );
-    expect(r.ok).toBe(true);
-    expect(applyAction(s, b.id, { type: 'acceptTrade' }, rng).ok).toBe(true);
-    expect(s.props[1]!.owner).toBe(b.id);
-    expect(s.props[3]!.owner).toBe(a.id);
-    expect(b.money).toBe(1600);
+  it('3 điều kiện thắng tức thì: Chúa Đảo (4 bãi biển), 6 Khách Sạn, 3 Nhóm Màu', () => {
+    // 1) Chúa Đảo 4 Bãi Biển (4, 12, 20, 28)
+    const g1 = mkGame(2);
+    g1.state.current = 0;
+    const me1 = g1.state.players[0].id;
+    g1.state.props[4]!.owner = me1;
+    g1.state.props[12]!.owner = me1;
+    g1.state.props[20]!.owner = me1;
+    g1.state.pendingCell = 28;
+    g1.state.phase = 'awaitBuy';
+    applyAction(g1.state, me1, { type: 'buy', level: 0 }, fixedRng([]));
+    expect(g1.state.phase).toBe('gameOver');
+    expect(g1.state.winKind).toBe('beaches4');
+    expect(g1.state.winner).toBe(me1);
+
+    // 2) Ông Trùm 6 Khách Sạn
+    const g2 = mkGame(2);
+    g2.state.current = 0;
+    const me2 = g2.state.players[0].id;
+    for (const idx of [1, 3, 5, 6, 7]) {
+      g2.state.props[idx]!.owner = me2;
+      g2.state.props[idx]!.houses = 5;
+      g2.state.hotelsLeft--;
+    }
+    g2.state.props[9]!.owner = me2;
+    g2.state.props[9]!.houses = 4;
+    g2.state.pendingCell = 9;
+    g2.state.phase = 'awaitUpgrade';
+    applyAction(g2.state, me2, { type: 'upgrade', level: 5 }, fixedRng([]));
+    expect(g2.state.phase).toBe('gameOver');
+    expect(g2.state.winKind).toBe('hotels6');
+    expect(winProgress(g2.state, me2).hotels).toBe(6);
+
+    // 3) Độc Quyền 3 Nhóm Màu
+    const g3 = mkGame(2);
+    g3.state.current = 0;
+    const me3 = g3.state.players[0].id;
+    for (const idx of [1, 3, 5, 6, 7, 9, 11, 13]) {
+      g3.state.props[idx]!.owner = me3;
+    }
+    g3.state.pendingCell = 15;
+    g3.state.phase = 'awaitBuy';
+    applyAction(g3.state, me3, { type: 'buy', level: 0 }, fixedRng([]));
+    expect(g3.state.phase).toBe('gameOver');
+    expect(g3.state.winKind).toBe('monopoly3');
   });
 
   it('mô phỏng 60 ván 1v1 đảm bảo invariants', () => {
@@ -190,7 +299,7 @@ describe('engine', () => {
       const { s } = simulate(2);
       if (s.phase === 'gameOver') finished++;
     }
-    expect(finished).toBeGreaterThan(20);
+    expect(finished).toBeGreaterThan(25);
   });
 
   it('mô phỏng 20 ván 4 người có đấu giá đảm bảo invariants', () => {

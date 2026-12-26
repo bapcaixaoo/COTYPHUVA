@@ -1,130 +1,137 @@
-// Dữ liệu bàn cờ 40 ô – chủ đề Việt Nam (nhóm rẻ) → Thế giới (nhóm đắt)
+// Dữ liệu bàn cờ 32 ô đối xứng – Chủ đề Tỉnh Thành Việt Nam & 4 Bãi Biển nổi tiếng
 
 export type CellType =
-  | 'go'
+  | 'start'
   | 'property'
-  | 'station'
-  | 'utility'
+  | 'beach'
   | 'chance'
   | 'chest'
   | 'tax'
   | 'jail'
-  | 'parking'
-  | 'gotojail';
+  | 'festival'
+  | 'airport';
 
-export type ColorGroup =
-  | 'brown'
-  | 'lightblue'
-  | 'pink'
-  | 'orange'
-  | 'red'
-  | 'yellow'
-  | 'green'
-  | 'blue';
+export type ColorGroup = 'lime' | 'sky' | 'coral' | 'amber' | 'crimson' | 'royal';
 
 export interface Cell {
   index: number;
   type: CellType;
   name: string;
-  /** dòng phụ hiển thị (quốc gia / mô tả ngắn) */
+  /** dòng phụ hiển thị */
   sub?: string;
   group?: ColorGroup;
   price?: number;
   /** tiền thuê: [đất trống, 1 nhà, 2 nhà, 3 nhà, 4 nhà, khách sạn] */
   rent?: number[];
   houseCost?: number;
-  /** mã cờ quốc gia (flag-icons) */
-  flag?: string;
-  /** icon emoji (tên file trong assets/emoji) */
+  /** icon emoji (tên file trong client/public/assets/emoji) */
   icon?: string;
   taxAmount?: number;
 }
 
+export const BOARD_SIZE = 32;
+export const START_INDEX = 0;
+export const JAIL_INDEX = 8;
+export const FESTIVAL_INDEX = 16;
+export const AIRPORT_INDEX = 24;
+
+export const GO_SALARY = 200;
+export const JAIL_FINE = 100;
+export const BEACH_RENT = [50, 120, 250, 500];
+export const MAX_HOUSES = 48;
+export const MAX_HOTELS = 18;
+
+export const WIN_MONOPOLIES = 3;
+export const WIN_HOTELS = 6;
+export const WIN_BEACHES = 4;
+
 export const GROUP_COLORS: Record<ColorGroup, string> = {
-  brown: '#8B5A2B',
-  lightblue: '#7FD3F7',
-  pink: '#E0559B',
-  orange: '#F7941D',
-  red: '#E53935',
-  yellow: '#FDD835',
-  green: '#2E9E4F',
-  blue: '#1E5BC6',
+  lime: '#65A30D',
+  sky: '#0284C7',
+  coral: '#EC4899',
+  amber: '#F59E0B',
+  crimson: '#E11D48',
+  royal: '#7C3AED',
 };
 
 export const GROUP_NAMES: Record<ColorGroup, string> = {
-  brown: 'Nâu',
-  lightblue: 'Xanh nhạt',
-  pink: 'Hồng',
-  orange: 'Cam',
-  red: 'Đỏ',
-  yellow: 'Vàng',
-  green: 'Xanh lá',
-  blue: 'Xanh dương',
+  lime: 'Miền Tây',
+  sky: 'Miền Trung',
+  coral: 'Tây Nguyên',
+  amber: 'Duyên Hải',
+  crimson: 'Miền Bắc',
+  royal: 'Đô Thị Lớn',
 };
+
+export const ALL_GROUPS: ColorGroup[] = ['lime', 'sky', 'coral', 'amber', 'crimson', 'royal'];
 
 const P = (
   index: number,
   name: string,
-  sub: string,
   group: ColorGroup,
   price: number,
   rent: number[],
   houseCost: number,
-  flag: string,
-): Cell => ({ index, type: 'property', name, sub, group, price, rent, houseCost, flag });
+): Cell => ({
+  index,
+  type: 'property',
+  name,
+  sub: GROUP_NAMES[group],
+  group,
+  price,
+  rent,
+  houseCost,
+});
+
+const B = (index: number, name: string): Cell => ({
+  index,
+  type: 'beach',
+  name,
+  sub: 'Bãi Biển',
+  price: 200,
+  icon: 'party_popper',
+});
 
 export const BOARD: Cell[] = [
-  { index: 0, type: 'go', name: 'Bắt Đầu', sub: 'Nhận 200K khi đi qua', icon: 'chequered_flag' },
-  P(1, 'Hà Giang', 'Việt Nam', 'brown', 60, [2, 10, 30, 90, 160, 250], 50, 'vn'),
-  { index: 2, type: 'chest', name: 'Khí Vận', icon: 'wrapped_gift' },
-  P(3, 'Cao Bằng', 'Việt Nam', 'brown', 60, [4, 20, 60, 180, 320, 450], 50, 'vn'),
-  { index: 4, type: 'tax', name: 'Thuế Thu Nhập', sub: 'Nộp 200K', taxAmount: 200, icon: 'money_bag' },
-  { index: 5, type: 'station', name: 'Ga Hà Nội', sub: 'Nhà ga', price: 200, icon: 'station' },
-  P(6, 'Sa Pa', 'Việt Nam', 'lightblue', 100, [6, 30, 90, 270, 400, 550], 50, 'vn'),
-  { index: 7, type: 'chance', name: 'Cơ Hội', icon: 'red_question_mark' },
-  P(8, 'Hạ Long', 'Việt Nam', 'lightblue', 100, [6, 30, 90, 270, 400, 550], 50, 'vn'),
-  P(9, 'Ninh Bình', 'Việt Nam', 'lightblue', 120, [8, 40, 100, 300, 450, 600], 50, 'vn'),
-  { index: 10, type: 'jail', name: 'Nhà Tù', sub: 'Thăm tù', icon: 'police_car_light' },
-  P(11, 'Huế', 'Việt Nam', 'pink', 140, [10, 50, 150, 450, 625, 750], 100, 'vn'),
-  { index: 12, type: 'utility', name: 'Điện Lực', sub: 'Công ty', price: 150, icon: 'high_voltage' },
-  P(13, 'Hội An', 'Việt Nam', 'pink', 140, [10, 50, 150, 450, 625, 750], 100, 'vn'),
-  P(14, 'Đà Nẵng', 'Việt Nam', 'pink', 160, [12, 60, 180, 500, 700, 900], 100, 'vn'),
-  { index: 15, type: 'station', name: 'Ga Sài Gòn', sub: 'Nhà ga', price: 200, icon: 'station' },
-  P(16, 'Đà Lạt', 'Việt Nam', 'orange', 180, [14, 70, 200, 550, 750, 950], 100, 'vn'),
-  { index: 17, type: 'chest', name: 'Khí Vận', icon: 'wrapped_gift' },
-  P(18, 'Nha Trang', 'Việt Nam', 'orange', 180, [14, 70, 200, 550, 750, 950], 100, 'vn'),
-  P(19, 'Phú Quốc', 'Việt Nam', 'orange', 200, [16, 80, 220, 600, 800, 1000], 100, 'vn'),
-  { index: 20, type: 'parking', name: 'Công Viên', sub: 'Nghỉ miễn phí', icon: 'party_popper' },
-  P(21, 'Bangkok', 'Thái Lan', 'red', 220, [18, 90, 250, 700, 875, 1050], 150, 'th'),
-  { index: 22, type: 'chance', name: 'Cơ Hội', icon: 'red_question_mark' },
-  P(23, 'Singapore', 'Singapore', 'red', 220, [18, 90, 250, 700, 875, 1050], 150, 'sg'),
-  P(24, 'Seoul', 'Hàn Quốc', 'red', 240, [20, 100, 300, 750, 925, 1100], 150, 'kr'),
-  { index: 25, type: 'station', name: 'Sân Bay Nội Bài', sub: 'Sân bay', price: 200, icon: 'airplane' },
-  P(26, 'Sydney', 'Úc', 'yellow', 260, [22, 110, 330, 800, 975, 1150], 150, 'au'),
-  P(27, 'Dubai', 'UAE', 'yellow', 260, [22, 110, 330, 800, 975, 1150], 150, 'ae'),
-  { index: 28, type: 'utility', name: 'Cấp Nước', sub: 'Công ty', price: 150, icon: 'droplet' },
-  P(29, 'Rome', 'Ý', 'yellow', 280, [24, 120, 360, 850, 1025, 1200], 150, 'it'),
-  { index: 30, type: 'gotojail', name: 'Vào Tù', sub: 'Đi thẳng vào tù', icon: 'police_car_light' },
-  P(31, 'Berlin', 'Đức', 'green', 300, [26, 130, 390, 900, 1100, 1275], 200, 'de'),
-  P(32, 'Paris', 'Pháp', 'green', 300, [26, 130, 390, 900, 1100, 1275], 200, 'fr'),
-  { index: 33, type: 'chest', name: 'Khí Vận', icon: 'wrapped_gift' },
-  P(34, 'London', 'Anh', 'green', 320, [28, 150, 450, 1000, 1200, 1400], 200, 'gb'),
-  { index: 35, type: 'station', name: 'Sân Bay Tân Sơn Nhất', sub: 'Sân bay', price: 200, icon: 'airplane' },
-  { index: 36, type: 'chance', name: 'Cơ Hội', icon: 'red_question_mark' },
-  P(37, 'Tokyo', 'Nhật Bản', 'blue', 350, [35, 175, 500, 1100, 1300, 1500], 200, 'jp'),
-  { index: 38, type: 'tax', name: 'Thuế Xa Xỉ', sub: 'Nộp 100K', taxAmount: 100, icon: 'gem_stone' },
-  P(39, 'New York', 'Hoa Kỳ', 'blue', 400, [50, 200, 600, 1400, 1700, 2000], 200, 'us'),
+  { index: 0, type: 'start', name: 'Bắt Đầu', sub: 'Qua +200K · Đáp Mở Quà', icon: 'chequered_flag' },
+  P(1, 'Cần Thơ', 'lime', 80, [8, 35, 90, 210, 320, 480], 50),
+  { index: 2, type: 'chance', name: 'Cơ Hội', sub: 'Rút thẻ bất ngờ', icon: 'red_question_mark' },
+  P(3, 'Bến Tre', 'lime', 90, [10, 40, 100, 230, 350, 520], 50),
+  B(4, 'Biển Mỹ Khê'),
+  P(5, 'Cà Mau', 'lime', 100, [12, 45, 115, 250, 380, 560], 50),
+  P(6, 'Huế', 'sky', 130, [14, 60, 145, 310, 460, 680], 70),
+  P(7, 'Hội An', 'sky', 140, [16, 65, 160, 340, 500, 720], 70),
+
+  { index: 8, type: 'jail', name: 'Nhà Tù', sub: 'Vào khám (tối đa 3 lượt)', icon: 'police_car_light' },
+  P(9, 'Quy Nhơn', 'sky', 150, [18, 70, 175, 360, 540, 760], 70),
+  { index: 10, type: 'chest', name: 'Khí Vận', sub: 'Quà tặng may mắn', icon: 'wrapped_gift' },
+  P(11, 'Đà Lạt', 'coral', 180, [22, 90, 220, 460, 680, 950], 100),
+  B(12, 'Biển Nha Trang'),
+  P(13, 'Buôn Ma Thuột', 'coral', 190, [24, 95, 235, 490, 720, 1000], 100),
+  { index: 14, type: 'tax', name: 'Thuế Du Lịch', sub: 'Nộp 150K', taxAmount: 150, icon: 'money_bag' },
+  P(15, 'Pleiku', 'coral', 200, [26, 105, 250, 520, 760, 1050], 100),
+
+  { index: 16, type: 'festival', name: 'Lễ Hội', sub: 'Chọn 1 ô đất ×2 thuê', icon: 'party_popper' },
+  P(17, 'Vũng Tàu', 'amber', 230, [30, 120, 290, 600, 860, 1200], 120),
+  { index: 18, type: 'chance', name: 'Cơ Hội', sub: 'Rút thẻ bất ngờ', icon: 'red_question_mark' },
+  P(19, 'Phan Thiết', 'amber', 240, [32, 130, 310, 630, 900, 1250], 120),
+  B(20, 'Biển Mũi Né'),
+  P(21, 'Ninh Thuận', 'amber', 250, [35, 140, 330, 660, 940, 1300], 120),
+  P(22, 'Sa Pa', 'crimson', 290, [40, 165, 390, 760, 1080, 1480], 150),
+  P(23, 'Hạ Long', 'crimson', 300, [44, 175, 410, 800, 1140, 1560], 150),
+
+  { index: 24, type: 'airport', name: 'Sân Bay', sub: 'Bay tới ô bất kỳ', icon: 'airplane' },
+  P(25, 'Hải Phòng', 'crimson', 320, [48, 190, 440, 840, 1200, 1650], 150),
+  { index: 26, type: 'chest', name: 'Khí Vận', sub: 'Quà tặng may mắn', icon: 'wrapped_gift' },
+  P(27, 'Đà Nẵng', 'royal', 360, [55, 220, 520, 980, 1380, 1900], 200),
+  B(28, 'Đảo Phú Quốc'),
+  P(29, 'Hà Nội', 'royal', 380, [60, 240, 560, 1060, 1480, 2050], 200),
+  { index: 30, type: 'tax', name: 'Thuế Sang Trọng', sub: 'Nộp 200K', taxAmount: 200, icon: 'gem_stone' },
+  P(31, 'TP.HCM', 'royal', 420, [70, 270, 640, 1200, 1650, 2300], 200),
 ];
 
-export const JAIL_INDEX = 10;
-export const GO_SALARY = 200;
-export const JAIL_FINE = 50;
-export const STATION_RENT = [25, 50, 100, 200];
-export const MAX_HOUSES = 32;
-export const MAX_HOTELS = 12;
-
-export const OWNABLE_TYPES: CellType[] = ['property', 'station', 'utility'];
-export const isOwnable = (i: number) => OWNABLE_TYPES.includes(BOARD[i].type);
+export const OWNABLE_TYPES: CellType[] = ['property', 'beach'];
+export const isOwnable = (i: number) => OWNABLE_TYPES.includes(BOARD[i]?.type);
 
 export const GROUP_MEMBERS: Record<ColorGroup, number[]> = BOARD.reduce(
   (acc, c) => {
@@ -134,11 +141,15 @@ export const GROUP_MEMBERS: Record<ColorGroup, number[]> = BOARD.reduce(
   {} as Record<ColorGroup, number[]>,
 );
 
-export const STATIONS = BOARD.filter((c) => c.type === 'station').map((c) => c.index);
-export const UTILITIES = BOARD.filter((c) => c.type === 'utility').map((c) => c.index);
+export const BEACHES = BOARD.filter((c) => c.type === 'beach').map((c) => c.index);
 
 export const mortgageValue = (i: number) => Math.floor((BOARD[i].price ?? 0) / 2);
 export const unmortgageCost = (i: number) => Math.ceil(mortgageValue(i) * 1.1);
+
+export function buyTotalCost(cellIndex: number, level: 0 | 1 | 2 | 3): number {
+  const c = BOARD[cellIndex];
+  return (c.price ?? 0) + level * (c.houseCost ?? 0);
+}
 
 export const formatMoney = (n: number) =>
   (n < 0 ? '-' : '') + Math.abs(Math.round(n)).toLocaleString('vi-VN') + 'K';

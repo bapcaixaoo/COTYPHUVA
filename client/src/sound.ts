@@ -1,4 +1,4 @@
-import { BgmManager, type BgmStatus } from './bgm';
+import { BgmManager, type BgmStatus, type BgmTrack } from './bgm';
 
 export type SoundKey =
   | 'ui_click'
@@ -25,9 +25,13 @@ export type SoundKey =
   | 'jail_latch'
   | 'deal_lock'
   | 'doubles_zap'
-  | 'teleport_whoosh';
+  | 'teleport_whoosh'
+  | 'airport_takeoff'
+  | 'festival_firework'
+  | 'start_gift'
+  | 'near_win';
 
-export type VoiceKey = 'vo_ready' | 'vo_go' | 'vo_level_up' | 'vo_you_win' | 'vo_game_over';
+export type VoiceKey = 'vo_ready' | 'vo_go' | 'vo_level_up' | 'vo_you_win' | 'vo_game_over' | 'vo_congrats' | 'vo_hurry';
 
 type AnyAudioKey = SoundKey | VoiceKey;
 
@@ -59,6 +63,10 @@ const SOUND_WEIGHT: Record<SoundKey, number> = {
   deal_lock: 0.62,
   doubles_zap: 0.5,
   teleport_whoosh: 0.52,
+  airport_takeoff: 0.62,
+  festival_firework: 0.68,
+  start_gift: 0.72,
+  near_win: 0.66,
 };
 
 const THROTTLE_MS: Partial<Record<SoundKey, number>> = {
@@ -104,7 +112,11 @@ export class SoundManager {
   private lastBgmWasOn = true;
   private lastSfxWasOn = true;
 
-  constructor(initial: AudioPrefs, onBgmStatus?: (status: BgmStatus) => void) {
+  constructor(
+    initial: AudioPrefs,
+    onBgmStatus?: (status: BgmStatus) => void,
+    onBgmTrack?: (track: BgmTrack) => void,
+  ) {
     this.sfxEnabled = initial.sfxEnabled;
     this.sfxVolume = initial.sfxVolume;
     this.voiceEnabled = initial.voiceEnabled;
@@ -114,6 +126,7 @@ export class SoundManager {
       enabled: initial.bgmEnabled,
       volume: initial.bgmVolume,
       onStatusChange: onBgmStatus,
+      onTrackChange: onBgmTrack,
     });
   }
 
@@ -177,6 +190,15 @@ export class SoundManager {
 
   getBgmStatus(): BgmStatus {
     return this.bgm.getStatus();
+  }
+
+  getCurrentBgmTrack(): BgmTrack {
+    return this.bgm.getCurrentTrack();
+  }
+
+  nextBgmTrack(): BgmTrack {
+    this.unlock();
+    return this.bgm.nextTrack(this.bgmEnabled);
   }
 
   toggleQuickMute(): { sfxEnabled: boolean; bgmEnabled: boolean } {
@@ -433,6 +455,33 @@ export class SoundManager {
 
   playDeal(): void {
     this.play('deal_lock', 0.9);
+  }
+
+  playStartGift(): void {
+    this.play('start_gift', 0.95);
+    window.setTimeout(() => this.play('coin_big', 0.85, 1.06), 110);
+    this.playVoice('vo_congrats');
+  }
+
+  playFestival(): void {
+    this.play('festival_firework', 0.95);
+    window.setTimeout(() => this.play('doubles_zap', 0.72, 1.12), 120);
+  }
+
+  playAirport(): void {
+    this.play('airport_takeoff', 0.95);
+    window.setTimeout(() => this.play('teleport_whoosh', 0.7, 1.08), 140);
+  }
+
+  playRentFree(): void {
+    this.play('start_gift', 0.8, 1.12);
+    window.setTimeout(() => this.play('ui_confirm', 0.85), 90);
+  }
+
+  playNearWin(): void {
+    this.play('near_win', 0.95);
+    window.setTimeout(() => this.play('doubles_zap', 0.65, 0.92), 160);
+    this.playVoice('vo_hurry');
   }
 
   playMatchStart(): void {

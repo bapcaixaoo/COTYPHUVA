@@ -86,7 +86,7 @@ export class HomeLobbyView {
               </div>
               <div>
                 <h1 class="brand-title">Cờ Tỷ Phú 3D</h1>
-                <p class="brand-sub">Sa bàn thành phố · Rủ bạn chơi vui</p>
+                <p class="brand-sub">Bản đồ Việt Nam 32 ô · PvP thuần người thật</p>
               </div>
             </div>
             <span class="status-dot ${dotCls}" data-home-dot title="${dotTitle}"></span>
@@ -131,14 +131,14 @@ export class HomeLobbyView {
 
           <button class="btn btn-primary btn-lg" style="width:100%;" data-act="create-online" ${this.busy ? 'disabled' : ''}>
             ${kIcon('pawns', { dark: true })}
-            Tạo phòng chơi cùng bạn
+            Tạo Phòng Mới
           </button>
 
-          <div class="divider-text">hoặc nhập mã phòng</div>
+          <div class="divider-text">hoặc nhập mã vào phòng</div>
 
           <div class="row" style="gap:8px;">
             <input class="grow" type="text" data-in="roomId" value="${esc(s.prefillRoomId)}" placeholder="Dán mã hoặc link phòng..." />
-            <button class="btn btn-emerald" data-act="join-room" ${this.busy ? 'disabled' : ''}>Vào bàn</button>
+            <button class="btn btn-emerald" data-act="join-room" ${this.busy ? 'disabled' : ''}>Nhập Mã</button>
           </div>
         </div>
       </div>
@@ -447,9 +447,8 @@ export class HomeLobbyView {
             <div class="row" style="gap:8px;flex-wrap:wrap;">
               <div class="room-code-pill">
                 <span class="mono">${esc(snap.roomId)}</span>
-                <button class="btn btn-xs btn-primary" data-act="copy-link">
-                  ${kIcon('share2', { dark: true, cls: 'k-ico-sm' })}
-                  Copy link
+                <button class="btn btn-xs ${s.copiedLinkAt > 0 ? 'btn-copied' : 'btn-primary'}" data-act="copy-link">
+                  ${s.copiedLinkAt > 0 ? '✓ Đã chép link!' : `${kIcon('share2', { dark: true, cls: 'k-ico-sm' })} Copy link`}
                 </button>
               </div>
               <span class="chip-pill">${esc(summarizeOptions(snap.options))}</span>
@@ -572,7 +571,8 @@ export class HomeLobbyView {
     this.root.querySelectorAll('[data-act="copy-link"]').forEach((btn) => {
       btn.addEventListener('click', () => {
         void copyText(shareUrl).then((ok) => {
-          store.toast(ok ? 'Đã chép link, gửi bạn ngay!' : 'Không chép được, hãy copy thủ công', ok ? 'ok' : 'warn');
+          if (ok) store.markLinkCopied();
+          store.toast(ok ? 'Đã chép link mời chơi!' : 'Không chép được, hãy copy thủ công', ok ? 'ok' : 'warn');
         });
       });
     });

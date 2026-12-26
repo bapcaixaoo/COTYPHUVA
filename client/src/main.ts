@@ -1,6 +1,6 @@
 import './styles.css';
-import { BOARD, GROUP_COLORS, formatMoney, isOwnable } from '../../shared/board';
-import { currentPlayer, getPlayer, rentFor } from '../../shared/engine';
+import { AIRPORT_INDEX, BOARD, GROUP_COLORS, formatMoney, isOwnable } from '../../shared/board';
+import { currentPlayer, eligibleFestivalCells, getPlayer, rentFor } from '../../shared/engine';
 import type { RoomSnapshot } from '../../shared/protocol';
 import type { GameState } from '../../shared/types';
 import { resolveEmoteUrl } from './emotes';
@@ -45,6 +45,7 @@ const sound = new SoundManager(
     bgmVolume: store.state.bgmVolume,
   },
   (status) => store.setBgmStatus(status),
+  (track) => store.setBgmTrackTitle(track.title),
 );
 
 const fx = new FxManager(fxLayer);
@@ -53,7 +54,32 @@ const boardScene = new BoardScene(
   canvasLayer,
   store.state.ultraLight,
   (cellIndex) => {
-    if (store.state.snapshot?.game) {
+    const game = store.state.snapshot?.game;
+    const myId = store.myPlayerId();
+    if (game && myId && !store.state.isAnimating && currentPlayer(game).id === myId) {
+      if (game.phase === 'awaitFestival') {
+        const allowed = eligibleFestivalCells(game, myId);
+        if (allowed.includes(cellIndex)) {
+          void net.sendAction({ type: 'chooseFestival', cell: cellIndex }).then((r) => {
+            if (!r.ok) store.toast(r.error, 'err');
+          });
+          return;
+        }
+        store.toast('Hãy chọn một mảnh đất của chính bạn chưa có Lễ Hội!', 'warn');
+        return;
+      }
+      if (game.phase === 'awaitAirport') {
+        if (cellIndex !== AIRPORT_INDEX) {
+          void net.sendAction({ type: 'chooseAirport', cell: cellIndex }).then((r) => {
+            if (!r.ok) store.toast(r.error, 'err');
+          });
+          return;
+        }
+        store.toast('Hãy chọn một ô khác ô Sân Bay!', 'warn');
+        return;
+      }
+    }
+    if (game) {
       const next = store.state.selectedCell === cellIndex ? null : cellIndex;
       store.setSelectedCell(cellIndex);
       sound.playPanel(next !== null);
@@ -95,6 +121,19 @@ function commitSnapshot(snapshot: RoomSnapshot): void {
   boardScene.setLobbyMode(!inGame);
   boardScene.syncState(snapshot.game);
   boardScene.setSelectedCell(inGame ? store.state.selectedCell : null);
+  if (inGame && snapshot.game) {
+    const myId = store.myPlayerId();
+    const isMyTurn = myId !== null && currentPlayer(snapshot.game).id === myId;
+    if (isMyTurn && snapshot.game.phase === 'awaitFestival' && myId) {
+      boardScene.setTargetMode('festival', eligibleFestivalCells(snapshot.game, myId));
+    } else if (isMyTurn && snapshot.game.phase === 'awaitAirport') {
+      boardScene.setTargetMode('airport');
+    } else {
+      boardScene.setTargetMode(null);
+    }
+  } else {
+    boardScene.setTargetMode(null);
+  }
   if (!inGame) hoverTipLayer.innerHTML = '';
 
   if (prevStatus === 'finished' && snapshot.status === 'lobby') {
@@ -133,6 +172,9 @@ const pacing = new PacingController(
   (workingGame) => {
     workingGameOverlay = workingGame;
     store.emit('hud');
+  },
+  (seq) => {
+    net.sendAnimDone(seq);
   },
 );
 
@@ -223,7 +265,7 @@ function renderHoverTip(): void {
   }
   const prop = game.props[cell.index];
   const owner = prop?.owner ? getPlayer(game, prop.owner) ?? null : null;
-  const band = cell.group ? GROUP_COLORS[cell.group] : cell.type === 'station' ? '#475569' : '#7a6652';
+  const band = cell.group ? GROUP_COLORS[cell.group] : cell.type === 'beach' ? '#0284c7' : '#7a6652';
   const detail = isOwnable(cell.index)
     ? owner
       ? `<span style="color:${esc(owner.color)};font-weight:800;">${esc(owner.name)}</span> · Thuê: <b>${formatMoney(rentFor(game, cell.index))}</b>`
@@ -394,9 +436,6 @@ function onKeyDown(e: KeyboardEvent): void {
   if (key === 'l') { handleToggleUltra(); return; }
   if (key === 'm') { handleQuickMute(); return; }
   if (key === 'f' && store.state.snapshot) { store.setModal(store.state.modal === 'fair' ? null : 'fair'); return; }
-  if (key === '1') { handleCameraPreset('overview'); return; }
-  if (key === '2') { handleCameraPreset('low'); return; }
-  if (key === '3') { handleCameraPreset('top'); return; }
   if (key === 'r') { handleResetCamera(); return; }
 
   const snap = store.state.snapshot;
@@ -417,16 +456,11 @@ function onKeyDown(e: KeyboardEvent): void {
       if (!r.ok) store.toast(r.error, 'err');
     });
   } else if (key === 'b' && game.phase === 'awaitBuy') {
-    void net.sendAction({ type: 'buy' }).then((r) => {
+    void net.sendAction({ type: 'buy', level: 0 }).then((r) => {
       if (!r.ok) store.toast(r.error, 'err');
     });
-  } else if (key === 'd' && game.phase === 'awaitBuy') {
+  } else if (key === 'd' && (game.phase === 'awaitBuy' || game.phase === 'awaitUpgrade')) {
     void net.sendAction({ type: 'decline' }).then((r) => {
-      if (!r.ok) store.toast(r.error, 'err');
-    });
-  } else if ((key === 'e' || e.key === 'Enter') && game.phase === 'postRoll') {
-    e.preventDefault();
-    void net.sendAction({ type: 'endTurn' }).then((r) => {
       if (!r.ok) store.toast(r.error, 'err');
     });
   }

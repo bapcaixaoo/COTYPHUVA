@@ -13,6 +13,7 @@ import type { FairReveal } from '../shared/fair';
 import {
   EMOTE_KEYS,
   MAX_PLAYERS,
+  type AnimDonePayload,
   type ChatMessage,
   type ChatSendPayload,
   type CreateRoomPayload,
@@ -69,6 +70,7 @@ interface RoomInternal {
   reveal: FairReveal | null;
   chat: ChatMessage[];
   tickTimer: NodeJS.Timeout | null;
+  animLockSeq: number;
   lastActivityAt: number;
 }
 
@@ -194,6 +196,7 @@ export class RoomManager {
       reveal: null,
       chat: [],
       tickTimer: null,
+      animLockSeq: 0,
       lastActivityAt: Date.now(),
     };
     this.rooms.set(roomId, room);
@@ -593,9 +596,59 @@ export class RoomManager {
     room.game = state;
     room.reveal = null;
     room.status = 'playing';
+    room.animLockSeq = 0;
     room.lastActivityAt = now;
     this.resetTurnDeadline(room, now);
     this.startTickLoop(room);
+  }
+
+  private estimateAnimLockMs(events: GameEvent[]): number {
+    let est = 0;
+    let hasAnim = false;
+    for (const ev of events) {
+      switch (ev.type) {
+        case 'dice':
+          hasAnim = true;
+          est += 1100;
+          break;
+        case 'move':
+          hasAnim = true;
+          if (ev.mode === 'walk') est += Math.abs(ev.steps) * 250 + 900 + (ev.passedGo ? 500 : 0);
+          else est += 1100;
+          break;
+        case 'card':
+          hasAnim = true;
+          est += 1300;
+          break;
+        case 'corner':
+          hasAnim = true;
+          est += 1200;
+          break;
+        case 'buy':
+        case 'build':
+        case 'festivalSet':
+          hasAnim = true;
+          est += 450;
+          break;
+        case 'money':
+          hasAnim = true;
+          est += 320;
+          break;
+        case 'nearWin':
+          hasAnim = true;
+          est += 750;
+          break;
+        case 'turnChange':
+          hasAnim = true;
+          est += 1100;
+          break;
+        default:
+          break;
+      }
+    }
+    if (!hasAnim) return 0;
+    // Giới hạn an toàn 8–10 giây để phòng không bao giờ bị treo nếu client rớt mạng
+    return Math.min(10_000, Math.max(2_500, est + 2_000));
   }
 
   private resetTurnDeadline(room: RoomInternal, now: number) {
@@ -641,18 +694,46 @@ export class RoomManager {
 
     if (g.phase === 'gameOver') {
       this.finalizeGameIfOver(room);
-    } else if (
-      actorId(g) !== prevActor ||
-      g.phase !== prevPhase ||
-      g.debts.length !== prevDebtCount ||
-      action.type === 'roll'
-    ) {
-      this.resetTurnDeadline(room, now);
+    } else {
+      const lockMs = this.estimateAnimLockMs(res.events);
+      if (lockMs > 0 && g.options.turnSeconds > 0 && actorId(g) !== null) {
+        g.animLockUntil = now + lockMs;
+        room.animLockSeq = g.seq;
+        g.turnDeadline = null;
+      } else if (
+        actorId(g) !== prevActor ||
+        g.phase !== prevPhase ||
+        g.debts.length !== prevDebtCount ||
+        action.type === 'roll'
+      ) {
+        g.animLockUntil = null;
+        this.resetTurnDeadline(room, now);
+      }
     }
 
     if (res.events.length) this.cb.onEvents(room.roomId, g.seq, res.events);
     this.emitState(room);
     return { ok: true, data: undefined };
+  }
+
+  handleAnimDone(socketId: string, payload: AnimDonePayload): void {
+    const ctx = this.getSeatContext(socketId);
+    if (!ctx) return;
+    const { room, seat } = ctx;
+    const g = room.game;
+    if (!g || room.status !== 'playing' || g.animLockUntil === null) return;
+    const seq = Number(payload?.seq ?? 0);
+    if (!Number.isFinite(seq) || seq < room.animLockSeq) return;
+
+    const actor = actorId(g);
+    const actorSeat = actor ? room.seats.find((s) => s.id === actor) : null;
+    const actorDisconnected = !actorSeat || !actorSeat.connected;
+
+    if (seat.id === actor || actorDisconnected) {
+      g.animLockUntil = null;
+      this.resetTurnDeadline(room, Date.now());
+      this.emitState(room);
+    }
   }
 
   handleAction(socketId: string, action: Action): OpResult {
@@ -697,7 +778,17 @@ export class RoomManager {
       return;
     }
 
-    // 3) Hết giờ lượt
+    // 3) Đang khoá tạm đồng hồ trong khi client phát hiệu ứng
+    if (g.animLockUntil !== null) {
+      if (now >= g.animLockUntil) {
+        g.animLockUntil = null;
+        this.resetTurnDeadline(room, now);
+        this.emitState(room);
+      }
+      return;
+    }
+
+    // 4) Hết giờ lượt
     if (g.turnDeadline && now >= g.turnDeadline) {
       const actor = actorId(g);
       if (!actor) return;

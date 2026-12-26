@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Server, type Socket } from 'socket.io';
 import type {
   Ack,
+  AnimDonePayload,
   ChatSendPayload,
   CreateRoomPayload,
   JoinResult,
@@ -174,6 +175,10 @@ io.on('connection', (socket) => {
   socket.on('game:action', (action: Action, ack?: (r: Ack) => void) => {
     const res = rooms.handleAction(socket.id, action);
     reply(ack, res.ok ? { ok: true } : res);
+  });
+
+  socket.on('game:animDone', (payload: AnimDonePayload) => {
+    rooms.handleAnimDone(socket.id, payload ?? { seq: 0 });
   });
 
   socket.on('chat:send', (payload: ChatSendPayload, ack?: (r: Ack) => void) => {

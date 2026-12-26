@@ -113,7 +113,7 @@ export function drawInts(hmac: HmacFn, serverSeed: string, clientSeed: string, n
   return out;
 }
 
-export type RollPurpose = 'dice' | 'first' | 'shuffle-chance' | 'shuffle-chest' | 'utility-dice';
+export type RollPurpose = 'dice' | 'first' | 'shuffle-chance' | 'shuffle-chest' | 'start-gift';
 
 export interface FairLogEntry {
   nonce: number;

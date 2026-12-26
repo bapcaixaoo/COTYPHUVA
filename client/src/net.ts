@@ -155,6 +155,10 @@ export class NetClient {
     return this.emitAck('game:action', action);
   }
 
+  sendAnimDone(seq: number): void {
+    this.socket.emit('game:animDone', { seq });
+  }
+
   sendChat(payload: ChatSendPayload): Promise<Ack> {
     return this.emitAck('chat:send', payload);
   }

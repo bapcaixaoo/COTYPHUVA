@@ -114,3 +114,7 @@ export interface GameEventsPayload {
   seq: number;
   events: GameEvent[];
 }
+
+export interface AnimDonePayload {
+  seq: number;
+}
