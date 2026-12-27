@@ -631,6 +631,7 @@ export class RoomManager {
         case 'blackoutSkipRent':
         case 'giftProperty':
         case 'sellProperty':
+        case 'vipTax':
           hasAnim = true;
           est += 1900;
           break;

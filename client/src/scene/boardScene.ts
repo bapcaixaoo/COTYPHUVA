@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   AIRPORT_INDEX,
+  BEACHES,
   BOARD,
   BOARD_SIZE,
   FESTIVAL_INDEX,
@@ -164,7 +165,7 @@ interface TileShakeAnim {
 }
 
 const FACE_INDEX_TO_VALUE = [3, 4, 1, 6, 2, 5];
-const BEACH_CELLS = new Set([4, 12, 20, 28]);
+const BEACH_CELLS = new Set(BEACHES);
 
 function faceToTopQuaternion(value: number): THREE.Quaternion {
   const q = new THREE.Quaternion();
@@ -271,6 +272,10 @@ export class BoardScene {
   private readonly tileLayouts: TileLayout[] = [];
   private readonly tileScreenCache: Array<{ x: number; y: number } | null> = new Array(BOARD_SIZE).fill(null);
   private readonly tilePickMeshes: THREE.Mesh[] = [];
+  private readonly tileTopMats = new Map<number, THREE.MeshStandardMaterial>();
+  private readonly beachTexOwnerKey = new Map<number, string>();
+  private readonly ownerFlagCloths = new Map<number, { mesh: THREE.Mesh; phase: number }>();
+  private readonly flagClothMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private readonly mortgageOverlays = new Map<number, THREE.Mesh>();
   private readonly targetHighlights = new Map<number, THREE.Mesh>();
   private readonly buildingGroups = new Map<number, { key: string; group: THREE.Group }>();
@@ -360,11 +365,14 @@ export class BoardScene {
   private readonly fallbackHotelMat: THREE.MeshStandardMaterial;
   private readonly plinthGeo: THREE.BoxGeometry;
   private readonly hotelPlinthGeo: THREE.BoxGeometry;
-  private readonly lotMarkerBaseGeo: THREE.BoxGeometry;
-  private readonly lotMarkerRoofGeo: THREE.ConeGeometry;
-  private readonly beachBaseGeo: THREE.CylinderGeometry;
-  private readonly lighthouseBodyGeo: THREE.CylinderGeometry;
-  private readonly lighthouseCapGeo: THREE.SphereGeometry;
+  private readonly flagBaseGeo: THREE.CylinderGeometry;
+  private readonly flagPoleGeo: THREE.CylinderGeometry;
+  private readonly flagFinialGeo: THREE.SphereGeometry;
+  private readonly flagClothGeo: THREE.ShapeGeometry;
+  private readonly fallbackUmbrellaCanopyGeo: THREE.ConeGeometry;
+  private readonly fallbackUmbrellaPoleGeo: THREE.CylinderGeometry;
+  private readonly flagBaseMat: THREE.MeshStandardMaterial;
+  private readonly flagPoleMat: THREE.MeshStandardMaterial;
   private readonly goldTrimMat: THREE.MeshStandardMaterial;
   private readonly lanternGlowMat: THREE.MeshStandardMaterial;
   private readonly whiteStripeMat: THREE.MeshStandardMaterial;
@@ -454,12 +462,20 @@ export class BoardScene {
     this.fallbackHotelMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 });
     this.plinthGeo = new THREE.BoxGeometry(0.96, 0.08, 0.96);
     this.hotelPlinthGeo = new THREE.BoxGeometry(1.12, 0.11, 1.12);
-    this.lotMarkerBaseGeo = new THREE.BoxGeometry(0.56, 0.1, 0.56);
-    this.lotMarkerRoofGeo = new THREE.ConeGeometry(0.24, 0.24, 4);
-    this.lotMarkerRoofGeo.rotateY(Math.PI / 4);
-    this.beachBaseGeo = new THREE.CylinderGeometry(0.56, 0.62, 0.09, 14);
-    this.lighthouseBodyGeo = new THREE.CylinderGeometry(0.08, 0.13, 0.72, 10);
-    this.lighthouseCapGeo = new THREE.SphereGeometry(0.095, 10, 8);
+    this.flagBaseGeo = new THREE.CylinderGeometry(0.15, 0.19, 0.045, 14);
+    this.flagPoleGeo = new THREE.CylinderGeometry(0.025, 0.032, 0.86, 8);
+    this.flagFinialGeo = new THREE.SphereGeometry(0.045, 8, 8);
+    const flagShape = new THREE.Shape();
+    flagShape.moveTo(0, 0.15);
+    flagShape.lineTo(0.52, 0);
+    flagShape.lineTo(0, -0.15);
+    flagShape.closePath();
+    this.flagClothGeo = new THREE.ShapeGeometry(flagShape);
+    this.fallbackUmbrellaCanopyGeo = new THREE.ConeGeometry(0.36, 0.22, 12);
+    this.fallbackUmbrellaPoleGeo = new THREE.CylinderGeometry(0.024, 0.028, 0.44, 8);
+
+    this.flagBaseMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.55, metalness: 0.1 });
+    this.flagPoleMat = new THREE.MeshStandardMaterial({ color: '#e7d5b8', roughness: 0.62, metalness: 0.05 });
 
     this.goldTrimMat = new THREE.MeshStandardMaterial({
       color: '#facc15',
@@ -521,17 +537,20 @@ export class BoardScene {
       this.fallbackHotelGeo,
       this.plinthGeo,
       this.hotelPlinthGeo,
-      this.lotMarkerBaseGeo,
-      this.lotMarkerRoofGeo,
-      this.beachBaseGeo,
-      this.lighthouseBodyGeo,
-      this.lighthouseCapGeo,
+      this.flagBaseGeo,
+      this.flagPoleGeo,
+      this.flagFinialGeo,
+      this.flagClothGeo,
+      this.fallbackUmbrellaCanopyGeo,
+      this.fallbackUmbrellaPoleGeo,
       this.tokenRingGeo,
       this.rippleGeo,
     );
     this.sharedMats.push(
       this.fallbackHouseMat,
       this.fallbackHotelMat,
+      this.flagBaseMat,
+      this.flagPoleMat,
       this.goldTrimMat,
       this.lanternGlowMat,
       this.whiteStripeMat,
@@ -1053,6 +1072,8 @@ export class BoardScene {
       const topTex = this.textures.createTileTexture(BOARD[i], this.ultraLight ? 2 : this.maxAniso);
       const topMat = new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.68, metalness: 0.01 });
       this.sharedMats.push(topMat);
+      this.tileTopMats.set(i, topMat);
+      if (BEACH_CELLS.has(i)) this.beachTexOwnerKey.set(i, '');
 
       const topMesh = new THREE.Mesh(layout.isCorner ? cornerTopPlaneGeo : regularTopPlaneGeo, topMat);
       topMesh.position.y = SURFACE_Y + 0.002;
@@ -1174,8 +1195,14 @@ export class BoardScene {
       const topMesh = this.tilePickMeshes[i * 2 + 1];
       if (!topMesh) continue;
       const mat = topMesh.material as THREE.MeshStandardMaterial;
-      mat.map = this.textures.createTileTexture(BOARD[i], anisotropy, true);
+      const pr = this.lastState?.props[i];
+      const ownerColor =
+        BEACH_CELLS.has(i) && pr?.owner
+          ? this.lastState?.players.find((pl) => pl.id === pr.owner)?.color ?? null
+          : null;
+      mat.map = this.textures.createTileTexture(BOARD[i], anisotropy, true, ownerColor);
       mat.needsUpdate = true;
+      if (BEACH_CELLS.has(i)) this.beachTexOwnerKey.set(i, ownerColor ?? '');
     }
     if (this.centerMat) {
       const prev = this.centerMat.map;
@@ -1588,73 +1615,120 @@ export class BoardScene {
     return 'house4';
   }
 
+  private getFlagClothMaterial(
+    ownerColor: string,
+    blackout: boolean,
+    festival: boolean,
+  ): THREE.MeshStandardMaterial {
+    const key = `${ownerColor}|${blackout ? 'dark' : 'lit'}|${festival ? 'fest' : 'n'}`;
+    const hit = this.flagClothMatCache.get(key);
+    if (hit) return hit;
+    const mat = new THREE.MeshStandardMaterial({
+      color: blackout ? '#334155' : ownerColor,
+      emissive: blackout ? '#0f172a' : ownerColor,
+      emissiveIntensity: blackout ? 0 : festival ? 0.36 : 0.2,
+      roughness: 0.42,
+      side: THREE.DoubleSide,
+    });
+    this.flagClothMatCache.set(key, mat);
+    return mat;
+  }
+
+  private createOwnerFlagObject(
+    cellIdx: number,
+    ownerColor: string,
+    isBlackout: boolean,
+    isFestival: boolean,
+    scale = 1,
+  ): { group: THREE.Group; clothMesh: THREE.Mesh } {
+    const flagGrp = new THREE.Group();
+
+    const base = new THREE.Mesh(this.flagBaseGeo, this.flagBaseMat);
+    base.position.y = 0.022;
+    base.castShadow = false;
+    base.receiveShadow = false;
+
+    const pole = new THREE.Mesh(this.flagPoleGeo, this.flagPoleMat);
+    pole.position.y = 0.45;
+    pole.castShadow = false;
+    pole.receiveShadow = false;
+
+    const finial = new THREE.Mesh(this.flagFinialGeo, this.goldTrimMat);
+    finial.position.y = 0.9;
+    finial.castShadow = false;
+    finial.receiveShadow = false;
+
+    const clothMat = this.getFlagClothMaterial(ownerColor, isBlackout, isFestival);
+    const clothMesh = new THREE.Mesh(this.flagClothGeo, clothMat);
+    clothMesh.position.set(0.02, 0.72, 0);
+    clothMesh.castShadow = false;
+    clothMesh.receiveShadow = false;
+    clothMesh.userData.cellIndex = cellIdx;
+
+    flagGrp.add(base, pole, finial, clothMesh);
+    if (scale !== 1) flagGrp.scale.setScalar(scale);
+    return { group: flagGrp, clothMesh };
+  }
+
   private buildBeachCenterVisual(
     cellIdx: number,
     ownerColor: string | null,
     isBlackout: boolean,
     isFestival: boolean,
-  ): THREE.Group {
+  ): { group: THREE.Group; flagCloth?: THREE.Mesh } {
     const grp = new THREE.Group();
     const lotZ = LOT_Z;
 
-    if (!ownerColor) {
-      // Bãi biển chưa có chủ: dù biển nhỏ + cây dừa mini gọn gàng giữa ô
-      this.place(grp, cellIdx === 4 || cellIdx === 20 ? 'parasolA' : 'parasolB', 0.22, 0.02, lotZ + 0.04, -0.35, 0.95);
-      this.place(grp, 'treePalmShort', -0.24, 0.02, lotZ - 0.06, 0.5, 0.85);
-      return grp;
-    }
+    // Giữ nguyên cây dừa mini tự nhiên của tiểu cảnh Bãi Biển (KHÔNG nhuộm màu, KHÔNG đặt cục nhà/resort)
+    this.place(grp, 'treePalmShort', -0.24, 0.02, lotZ - 0.06, 0.5, 0.85);
 
-    // Bãi biển ĐÃ CÓ CHỦ: Resort nghỉ dưỡng + dù đôi + hải đăng mini nhuộm nổi bật màu chủ sở hữu
-    const baseMat = this.getTintedMaterial('beach-plinth', this.fallbackHouseMat, ownerColor, isBlackout, isFestival);
-    const base = new THREE.Mesh(this.beachBaseGeo, baseMat);
-    base.position.set(0, 0.045, lotZ);
-    base.receiveShadow = true;
-    grp.add(base);
-
-    const cabanaProto = this.worldPrototypes.get('awningWide');
-    if (cabanaProto) {
-      const cabana = cabanaProto.clone(true);
-      cabana.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh) {
-          const m = o as THREE.Mesh;
-          if (!Array.isArray(m.material)) {
-            m.material = this.getTintedMaterial('awningWide', m.material, ownerColor, isBlackout, isFestival);
-          }
-        }
-      });
-      cabana.scale.setScalar(0.82);
-      cabana.position.set(-0.08, 0.08, lotZ - 0.06);
-      grp.add(cabana);
-    }
-
+    // Dù bãi biển: khi chưa có chủ giữ nguyên màu gốc; khi đã có chủ đổi màu tán dù theo đúng màu chủ sở hữu
     const pKey = cellIdx === 4 || cellIdx === 20 ? 'parasolA' : 'parasolB';
     const pProto = this.worldPrototypes.get(pKey);
     if (pProto) {
-      const p1 = pProto.clone(true);
-      p1.traverse((o) => {
-        if ((o as THREE.Mesh).isMesh && !Array.isArray((o as THREE.Mesh).material)) {
-          (o as THREE.Mesh).material = this.getTintedMaterial(pKey, (o as THREE.Mesh).material as THREE.Material, ownerColor, isBlackout, isFestival);
-        }
-      });
-      p1.position.set(-0.34, 0.08, lotZ + 0.16);
-      p1.scale.setScalar(0.84);
-      grp.add(p1);
+      const parasol = pProto.clone(true);
+      if (ownerColor) {
+        parasol.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) {
+            const m = o as THREE.Mesh;
+            m.castShadow = false;
+            m.receiveShadow = false;
+            if (!Array.isArray(m.material)) {
+              m.material = this.getTintedMaterial(pKey, m.material, ownerColor, isBlackout, isFestival);
+            }
+          }
+        });
+      }
+      parasol.position.set(0.22, 0.02, lotZ + 0.04);
+      parasol.rotation.y = -0.35;
+      parasol.scale.setScalar(ownerColor ? 1.02 : 0.95);
+      grp.add(parasol);
+    } else if (ownerColor) {
+      const pole = new THREE.Mesh(this.fallbackUmbrellaPoleGeo, this.flagPoleMat);
+      pole.position.set(0.22, 0.22, lotZ + 0.04);
+      pole.castShadow = false;
+      pole.receiveShadow = false;
+      const canopyMat = this.getFlagClothMaterial(ownerColor, isBlackout, isFestival);
+      const canopy = new THREE.Mesh(this.fallbackUmbrellaCanopyGeo, canopyMat);
+      canopy.position.set(0.22, 0.44, lotZ + 0.04);
+      canopy.castShadow = false;
+      canopy.receiveShadow = false;
+      grp.add(pole, canopy);
     }
 
-    // Hải đăng mini sọc màu chủ sở hữu + đèn đỉnh ấm
-    const lh = new THREE.Mesh(this.lighthouseBodyGeo, baseMat);
-    lh.position.set(0.32, 0.44, lotZ - 0.12);
-    lh.castShadow = true;
-    const cap = new THREE.Mesh(this.lighthouseCapGeo, this.lanternGlowMat);
-    cap.position.set(0.32, 0.84, lotZ - 0.12);
-    grp.add(lh, cap);
+    if (!ownerColor) return { group: grp };
 
-    const badge = this.getBadgeSprite('RESORT', isBlackout ? '#334155' : ownerColor, isFestival ? '#fef08a' : '#2d2016');
-    badge.scale.set(0.82, 0.28, 1);
-    badge.position.set(0, 1.15, lotZ);
-    grp.add(badge);
-
-    return grp;
+    // Cờ hiệu nhỏ màu chủ sở hữu cạnh dù biển để nhận ra ngay chủ sở hữu mà vẫn giữ trọn thẩm mỹ Bãi Biển
+    const { group: beachFlag, clothMesh } = this.createOwnerFlagObject(
+      cellIdx,
+      ownerColor,
+      isBlackout,
+      isFestival,
+      0.78,
+    );
+    beachFlag.position.set(0.0, 0, lotZ - 0.14);
+    grp.add(beachFlag);
+    return { group: grp, flagCloth: clothMesh };
   }
 
   private clearDynamicMatchResources(): void {
@@ -1667,6 +1741,18 @@ export class BoardScene {
     this.tokens.clear();
     this.buildingLayer.clear();
     this.buildingGroups.clear();
+    this.ownerFlagCloths.clear();
+    const anisotropy = this.ultraLight ? 2 : this.maxAniso;
+    for (const beachIdx of BEACH_CELLS) {
+      if (this.beachTexOwnerKey.get(beachIdx)) {
+        const mat = this.tileTopMats.get(beachIdx);
+        if (mat) {
+          mat.map = this.textures.createTileTexture(BOARD[beachIdx], anisotropy, false, null);
+          mat.needsUpdate = true;
+        }
+        this.beachTexOwnerKey.set(beachIdx, '');
+      }
+    }
     this.popAnims.length = 0;
     this.tileShakeAnims.length = 0;
     this.particles.clear();
@@ -1728,16 +1814,40 @@ export class BoardScene {
       const existing = this.buildingGroups.get(i);
       if (!existing || existing.key !== bKey) {
         if (existing) this.buildingLayer.remove(existing.group);
+        this.ownerFlagCloths.delete(i);
 
         if (isBeach) {
+          const desiredOwnerTex = p.owner ? ownerColor : '';
+          if (this.beachTexOwnerKey.get(i) !== desiredOwnerTex) {
+            const topMat = this.tileTopMats.get(i);
+            if (topMat) {
+              topMat.map = this.textures.createTileTexture(
+                BOARD[i],
+                this.ultraLight ? 2 : this.maxAniso,
+                false,
+                desiredOwnerTex || null,
+              );
+              topMat.needsUpdate = true;
+            }
+            this.beachTexOwnerKey.set(i, desiredOwnerTex);
+          }
+
           const layout = this.tileLayouts[i];
-          const grp = this.buildBeachCenterVisual(i, p.owner ? ownerColor : null, isBlackout, isFestival);
+          const { group: grp, flagCloth } = this.buildBeachCenterVisual(
+            i,
+            p.owner ? ownerColor : null,
+            isBlackout,
+            isFestival,
+          );
+          if (flagCloth) {
+            this.ownerFlagCloths.set(i, { mesh: flagCloth, phase: i * 0.7 });
+          }
           grp.position.set(layout.x, SURFACE_Y, layout.z);
           grp.rotation.y = layout.rotY;
           if (isBlackout) {
             const zSprite = this.getBadgeSprite(`CÚP ${p.blackoutTurns}V`, '#312e81', '#a5b4fc', '#fde047');
             zSprite.scale.set(0.76, 0.29, 1);
-            zSprite.position.set(0, 1.48, LOT_Z);
+            zSprite.position.set(0, 1.26, LOT_Z);
             grp.add(zSprite);
           }
           this.buildingLayer.add(grp);
@@ -1749,33 +1859,21 @@ export class BoardScene {
           grp.rotation.y = layout.rotY;
 
           const lotZ = LOT_Z;
-          let badgeY = 0.7;
+          let badgeY = 0.96;
 
           if (p.houses === 0) {
-            const markerMat = this.getTintedMaterial(
-              'lot-marker',
-              this.fallbackHouseMat,
+            // Mới mua đất (level 0): cắm cọc cờ 3D nhỏ gọn mang đúng màu chủ đất
+            const { group: flagObj, clothMesh } = this.createOwnerFlagObject(
+              i,
               ownerColor,
               isBlackout,
               isFestival,
+              1,
             );
-            const mBase = new THREE.Mesh(this.lotMarkerBaseGeo, markerMat);
-            mBase.position.set(0, 0.05, lotZ);
-            mBase.receiveShadow = true;
-            const mRoof = new THREE.Mesh(this.lotMarkerRoofGeo, markerMat);
-            mRoof.position.set(0, 0.22, lotZ);
-            mRoof.castShadow = true;
-            grp.add(mBase, mRoof);
-
-            const lotBadge = this.getBadgeSprite(
-              'ĐẤT',
-              isBlackout ? '#334155' : ownerColor,
-              isFestival ? '#fef08a' : '#2d2016',
-            );
-            lotBadge.scale.set(0.62, 0.23, 1);
-            lotBadge.position.set(0, 0.56, lotZ);
-            grp.add(lotBadge);
-            badgeY = 0.56;
+            flagObj.position.set(0, 0, lotZ);
+            grp.add(flagObj);
+            this.ownerFlagCloths.set(i, { mesh: clothMesh, phase: i * 0.7 });
+            badgeY = 1.05;
           } else if (p.houses > 0) {
             const isHotel = p.houses === 5;
             const protoKey: WorldModelKey = isHotel
@@ -2080,6 +2178,11 @@ export class BoardScene {
     }
     if (this.airportTowerBeacon) {
       this.airportTowerBeacon.emissiveIntensity = Math.sin(this.ambientClock * 3.6) > 0 ? 1.9 : 0.25;
+    }
+
+    // Phất nhẹ lá cờ chủ đất (level 0) & cờ biển ở chế độ Đồ họa Đẹp
+    for (const flag of this.ownerFlagCloths.values()) {
+      flag.mesh.rotation.y = Math.sin(this.ambientClock * 3.4 + flag.phase) * 0.24;
     }
 
     // Hiệu ứng Lễ Hội (x2) hào quang & bông tuyết quanh nhà
@@ -2409,6 +2512,7 @@ export class BoardScene {
     if (on) {
       this.stopAmbientLoop();
       this.zoo.resetPose();
+      for (const flag of this.ownerFlagCloths.values()) flag.mesh.rotation.y = 0;
       this.turnFocusAnim = null;
       this.particles.clear();
     } else {
@@ -3106,8 +3210,11 @@ export class BoardScene {
     for (const tv of this.tokens.values()) matSet.add(tv.ringMat);
     for (const tm of this.tintedMatCache.values()) matSet.add(tm);
     for (const bm of this.badgeMatCache.values()) matSet.add(bm);
+    for (const fm of this.flagClothMatCache.values()) matSet.add(fm);
     this.tintedMatCache.clear();
     this.badgeMatCache.clear();
+    this.flagClothMatCache.clear();
+    this.ownerFlagCloths.clear();
 
     this.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {

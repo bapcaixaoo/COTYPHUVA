@@ -11,7 +11,7 @@ export type CellType =
   | 'festival'
   | 'airport';
 
-export type ColorGroup = 'lime' | 'sky' | 'coral' | 'amber' | 'crimson' | 'royal';
+export type ColorGroup = 'lime' | 'sky' | 'coral' | 'amber' | 'teal' | 'bronze' | 'crimson' | 'royal';
 
 export interface Cell {
   index: number;
@@ -32,10 +32,13 @@ export const START_INDEX = 0;
 export const JAIL_INDEX = 8;
 export const FESTIVAL_INDEX = 16;
 export const AIRPORT_INDEX = 24;
+export const VIP_TAX_INDEX = 30;
 
 export const GO_SALARY = 200;
 export const JAIL_FINE = 100;
 export const BEACH_RENT = [50, 120, 250, 500];
+export const SELL_VALUE_RATE = 0.95;
+export const VIP_TAX_RATE = 0.1;
 export const MAX_HOUSES = 48;
 export const MAX_HOTELS = 18;
 
@@ -48,6 +51,8 @@ export const GROUP_COLORS: Record<ColorGroup, string> = {
   sky: '#0284C7',
   coral: '#EC4899',
   amber: '#F59E0B',
+  teal: '#0D9488',
+  bronze: '#9A3412',
   crimson: '#E11D48',
   royal: '#7C3AED',
 };
@@ -57,11 +62,13 @@ export const GROUP_NAMES: Record<ColorGroup, string> = {
   sky: 'Miền Trung',
   coral: 'Tây Nguyên',
   amber: 'Duyên Hải',
-  crimson: 'Miền Bắc',
-  royal: 'Đô Thị',
+  teal: 'Tây Bắc',
+  bronze: 'Miền Bắc',
+  crimson: 'Đô Thị',
+  royal: 'Siêu Đô Thị',
 };
 
-export const ALL_GROUPS: ColorGroup[] = ['lime', 'sky', 'coral', 'amber', 'crimson', 'royal'];
+export const ALL_GROUPS: ColorGroup[] = ['lime', 'sky', 'coral', 'amber', 'teal', 'bronze', 'crimson', 'royal'];
 
 const P = (
   index: number,
@@ -91,40 +98,40 @@ const B = (index: number, name: string): Cell => ({
 
 export const BOARD: Cell[] = [
   { index: 0, type: 'start', name: 'Xuất Phát', sub: 'Qua +200K · Đáp Mở Quà' },
-  P(1, 'Cần Thơ', 'lime', 80, [8, 35, 90, 210, 320, 480], 50),
+  P(1, 'Cần Thơ', 'lime', 70, [8, 30, 75, 160, 250, 360], 40),
   { index: 2, type: 'chance', name: 'Cơ Hội', sub: 'Rút thẻ bất ngờ' },
-  P(3, 'Bến Tre', 'lime', 90, [10, 40, 100, 230, 350, 520], 50),
+  P(3, 'Bến Tre', 'lime', 80, [10, 35, 85, 180, 280, 400], 40),
   B(4, 'Mỹ Khê'),
-  P(5, 'Cà Mau', 'lime', 100, [12, 45, 115, 250, 380, 560], 50),
-  P(6, 'Huế', 'sky', 130, [14, 60, 145, 310, 460, 680], 70),
-  P(7, 'Hội An', 'sky', 140, [16, 65, 160, 340, 500, 720], 70),
+  P(5, 'Huế', 'sky', 100, [12, 45, 105, 220, 330, 460], 50),
+  P(6, 'Hội An', 'sky', 110, [14, 50, 115, 240, 360, 500], 50),
+  P(7, 'Quy Nhơn', 'sky', 120, [16, 55, 125, 260, 390, 540], 50),
 
   { index: 8, type: 'jail', name: 'Nhà Tù', sub: 'Vào khám (tối đa 3 lượt)' },
-  P(9, 'Quy Nhơn', 'sky', 150, [18, 70, 175, 360, 540, 760], 70),
+  P(9, 'Đà Lạt', 'coral', 135, [18, 65, 145, 295, 430, 600], 65),
   { index: 10, type: 'chest', name: 'Khí Vận', sub: 'Quà tặng may mắn' },
-  P(11, 'Đà Lạt', 'coral', 180, [22, 90, 220, 460, 680, 950], 100),
+  P(11, 'Đắk Lắk', 'coral', 145, [20, 70, 155, 315, 460, 640], 65),
   B(12, 'Nha Trang'),
-  P(13, 'Đắk Lắk', 'coral', 190, [24, 95, 235, 490, 720, 1000], 100),
-  { index: 14, type: 'tax', name: 'Thuế Phí', sub: 'Nộp 150K', taxAmount: 150 },
-  P(15, 'Pleiku', 'coral', 200, [26, 105, 250, 520, 760, 1050], 100),
+  P(13, 'Phan Thiết', 'amber', 160, [22, 80, 175, 350, 505, 700], 75),
+  P(14, 'Ninh Thuận', 'amber', 170, [24, 85, 185, 370, 535, 740], 75),
+  P(15, 'Vũng Tàu', 'amber', 180, [26, 90, 195, 390, 565, 780], 75),
 
   { index: 16, type: 'festival', name: 'Lễ Hội', sub: 'Chọn 1 ô đất ×2 thuê' },
-  P(17, 'Vũng Tàu', 'amber', 230, [30, 120, 290, 600, 860, 1200], 120),
+  P(17, 'Sa Pa', 'teal', 195, [28, 100, 215, 425, 610, 830], 90),
   { index: 18, type: 'chance', name: 'Cơ Hội', sub: 'Rút thẻ bất ngờ' },
-  P(19, 'Phan Thiết', 'amber', 240, [32, 130, 310, 630, 900, 1250], 120),
+  P(19, 'Hà Giang', 'teal', 205, [30, 105, 225, 445, 640, 870], 90),
   B(20, 'Mũi Né'),
-  P(21, 'Ninh Thuận', 'amber', 250, [35, 140, 330, 660, 940, 1300], 120),
-  P(22, 'Sa Pa', 'crimson', 290, [40, 165, 390, 760, 1080, 1480], 150),
-  P(23, 'Hạ Long', 'crimson', 300, [44, 175, 410, 800, 1140, 1560], 150),
+  P(21, 'Ninh Bình', 'bronze', 220, [32, 115, 245, 475, 680, 920], 100),
+  P(22, 'Hạ Long', 'bronze', 230, [34, 120, 260, 500, 715, 960], 100),
+  P(23, 'Hải Phòng', 'bronze', 240, [36, 125, 275, 525, 750, 1000], 100),
 
   { index: 24, type: 'airport', name: 'Sân Bay', sub: 'Bay tới ô bất kỳ' },
-  P(25, 'Hải Phòng', 'crimson', 320, [48, 190, 440, 840, 1200, 1650], 150),
-  { index: 26, type: 'chest', name: 'Khí Vận', sub: 'Quà tặng may mắn' },
-  P(27, 'Đà Nẵng', 'royal', 360, [55, 220, 520, 980, 1380, 1900], 200),
+  P(25, 'Bắc Ninh', 'crimson', 255, [40, 135, 295, 555, 790, 1050], 115),
+  P(26, 'Bình Dương', 'crimson', 265, [42, 145, 310, 580, 825, 1100], 115),
+  P(27, 'Đà Nẵng', 'crimson', 275, [44, 155, 325, 605, 860, 1150], 115),
   B(28, 'Phú Quốc'),
-  P(29, 'Hà Nội', 'royal', 380, [60, 240, 560, 1060, 1480, 2050], 200),
-  { index: 30, type: 'tax', name: 'Thuế VIP', sub: 'Nộp 200K', taxAmount: 200 },
-  P(31, 'TP.HCM', 'royal', 420, [70, 270, 640, 1200, 1650, 2300], 200),
+  P(29, 'Hà Nội', 'royal', 295, [48, 170, 355, 650, 920, 1220], 130),
+  { index: 30, type: 'tax', name: 'Thuế VIP', sub: '10% giá trị nhà (không tính bãi biển)' },
+  P(31, 'TP.HCM', 'royal', 310, [52, 180, 380, 690, 975, 1300], 130),
 ];
 
 export const OWNABLE_TYPES: CellType[] = ['property', 'beach'];
@@ -143,7 +150,7 @@ export const BEACHES = BOARD.filter((c) => c.type === 'beach').map((c) => c.inde
 export const mortgageValue = (i: number) => Math.floor((BOARD[i].price ?? 0) / 2);
 export const unmortgageCost = (i: number) => Math.ceil(mortgageValue(i) * 1.1);
 
-export function buyTotalCost(cellIndex: number, level: 0 | 1 | 2 | 3): number {
+export function buyTotalCost(cellIndex: number, level: 0 | 1): number {
   const c = BOARD[cellIndex];
   return (c.price ?? 0) + level * (c.houseCost ?? 0);
 }

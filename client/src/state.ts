@@ -75,7 +75,8 @@ export interface CornerBanner {
     | 'gift'
     | 'forcedGift'
     | 'sell'
-    | 'forcedSell';
+    | 'forcedSell'
+    | 'vipTax';
   title: string;
   subtitle: string;
 }

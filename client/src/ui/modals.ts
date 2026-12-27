@@ -82,10 +82,12 @@ export class ModalsView {
           <div class="modal-body">
             <div class="section-box col" style="gap:4px;">
               <strong>Luật chơi – Bản đồ 32 Tỉnh Thành Việt Nam</strong>
-              <span class="muted">• Mua đất trống có thể <b>xây kèm 1–3 nhà ngay</b> (không cần đủ bộ màu).</span>
-              <span class="muted">• Vào lại đất của mình để nâng tiếp lên <b>4 nhà & Khách Sạn (cấp 5)</b>.</span>
+              <span class="muted">• <b>Bố cục 32 ô:</b> 4 cạnh, mỗi cạnh đúng <b>2 nhóm màu</b> (tổng 8 nhóm màu: nhóm 2 nhà & nhóm 3 nhà) và <b>4 Bãi Biển</b>.</span>
+              <span class="muted">• Mới mua đất trống có thể <b>cắm cọc cờ (cấp 0)</b> hoặc kèm tối đa <b>1 nhà</b>; mỗi lần ghé nhà mình nâng tối đa <b>+1 cấp</b>.</span>
+              <span class="muted">• Giá bán nhà/đất (chủ động hoặc thanh lý trả nợ/thuế) hoàn lại <b>95% tổng giá trị căn nhà</b>.</span>
+              <span class="muted">• Toàn bàn chỉ có <b>1 ô Thuế VIP</b>: nộp <b>10% tổng giá trị nhà thường</b> (không tính 4 Bãi Biển).</span>
+              <span class="muted">• <b>4 Bãi Biển miễn nhiễm hoàn toàn</b> với mọi hiệu ứng phá nhà, giáng cấp, buộc bán hay buộc tặng.</span>
               <span class="muted">• 4 ô góc: <b>Bắt Đầu</b> (Mở Quà), <b>Nhà Tù</b>, <b>Lễ Hội</b> (×2 thuê), <b>Sân Bay</b> (bay ô bất kỳ).</span>
-              <span class="muted">• <b>6 tương tác nhà đất:</b> Phá nhà (-1 cấp), Cúp điện 3 vòng (miễn thuê), Tặng / Buộc tặng nhà, Bán nhà (hạ cấp 60% / bán đứt 65%, cứu phá sản), Buộc bán giải tỏa (60%).</span>
               <span class="muted">• <b>3 cách thắng ngay:</b> Độc quyền 3 nhóm màu · 6 Khách Sạn · 4 Bãi Biển.</span>
               <span class="muted">• <b>Tự động chuyển lượt</b> sau khi xử lý xong ô đích (không cần bấm kết thúc lượt).</span>
             </div>

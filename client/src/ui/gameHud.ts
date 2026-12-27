@@ -7,8 +7,10 @@ import {
   BEACH_RENT,
   BOARD,
   GROUP_COLORS,
+  GROUP_MEMBERS,
   GROUP_NAMES,
   JAIL_FINE,
+  SELL_VALUE_RATE,
   WIN_BEACHES,
   WIN_HOTELS,
   WIN_MONOPOLIES,
@@ -19,6 +21,7 @@ import {
   unmortgageCost,
 } from '../../../shared/board';
 import {
+  calculateVipTax,
   canBuild,
   canBuyLevel,
   canMortgage,
@@ -30,10 +33,13 @@ import {
   eligibleBlackoutCells,
   eligibleDemolishCells,
   eligibleFestivalCells,
+  eligibleForcedGiftCells,
+  eligibleForcedSellCells,
   getPlayer,
   liquidationValue,
   ownedBy,
   ownsGroup,
+  rentFor,
   sellHouseRefund,
   sellPropertyRefund,
   winProgress,
@@ -375,7 +381,7 @@ export class GameHudView {
       const mult = prop?.festival ? 2 : 1;
       const rows: [string, number, boolean][] = [
         ['Đất trống', cell.rent[0] * mult, prop?.houses === 0 && !hasMono],
-        ['Đủ cụm màu (×2)', cell.rent[0] * 2 * mult, prop?.houses === 0 && hasMono],
+        [`Đủ bộ ${GROUP_MEMBERS[cell.group].length} nhà (×2)`, cell.rent[0] * 2 * mult, prop?.houses === 0 && hasMono],
         ['1 nhà', cell.rent[1] * mult, prop?.houses === 1],
         ['2 nhà', cell.rent[2] * mult, prop?.houses === 2],
         ['3 nhà', cell.rent[3] * mult, prop?.houses === 3],
@@ -396,6 +402,12 @@ export class GameHudView {
           ${BEACH_RENT.map((amt, i) => `<tr><td>${i + 1} bãi biển</td><td>${formatMoney(amt * mult)}</td></tr>`).join('')}
         </table>
       `;
+    } else if (cell.type === 'tax') {
+      const estTax = me ? calculateVipTax(game, me.id) : null;
+      rentTable = `<div class="col" style="gap:4px;font-size:12px;">
+        <span class="muted">Thuế VIP 10% tổng giá trị nhà (không tính bãi biển).</span>
+        ${estTax !== null ? `<span>Thuế ước tính của bạn: <strong class="num text-danger">${formatMoney(estTax)}</strong></span>` : ''}
+      </div>`;
     } else {
       rentTable = `<div class="muted" style="font-size:12px;">${esc(cell.sub ?? 'Ô sự kiện đặc biệt.')}</div>`;
     }
@@ -412,7 +424,7 @@ export class GameHudView {
       const opponents = game.players.filter((o) => o.id !== me.id && !o.bankrupt);
       const canSellOutright = !spErr && (inMyFreeTurn || inMyDebt);
       const canGiftNow = inMyFreeTurn && opponents.length > 0;
-      const refundOut = sellPropertyRefund(game, cellIdx, 0.65);
+      const refundOut = sellPropertyRefund(game, cellIdx, SELL_VALUE_RATE);
 
       actionBtns = `
         <div class="inspector-actions">
@@ -422,7 +434,7 @@ export class GameHudView {
                   + Xây (${formatMoney(cell.houseCost ?? 0)})
                 </button>
                 <button class="btn btn-xs btn-soft" data-prop-act="sell" data-cell="${cellIdx}" ${sErr ? `disabled title="${esc(sErr)}"` : ''}>
-                  - Hạ (+${formatMoney(sellHouseRefund(cellIdx))})
+                  - Hạ 95% (+${formatMoney(sellHouseRefund(cellIdx))})
                 </button>`
               : ''
           }
@@ -435,8 +447,8 @@ export class GameHudView {
                   Thế chấp (+${formatMoney(mortgageValue(cellIdx))})
                 </button>`
           }
-          <button class="btn btn-xs btn-danger" data-prop-act="sellProperty" data-cell="${cellIdx}" ${canSellOutright ? '' : 'disabled title="Chỉ bán đứt trong lượt mình hoặc khi đang nợ"'}>
-            Bán đứt (+${formatMoney(refundOut)})
+          <button class="btn btn-xs btn-danger" data-prop-act="sellProperty" data-cell="${cellIdx}" ${canSellOutright ? '' : 'disabled title="Chỉ bán trong lượt mình hoặc khi đang nợ"'}>
+            Bán 95% (+${formatMoney(refundOut)})
           </button>
           <button class="btn btn-xs btn-sky" data-prop-act="giftProperty" data-cell="${cellIdx}" ${canGiftNow ? '' : 'disabled title="Chỉ tặng nhà trong lượt mình"'}>
             Tặng nhà
@@ -542,7 +554,7 @@ export class GameHudView {
                   const canSellOut = inMyFreeTurn || inMyDebt;
                   const opponents = game.players.filter((o) => o.id !== me!.id && !o.bankrupt);
                   const canGiftNow = inMyFreeTurn && opponents.length > 0;
-                  const refundOut = sellPropertyRefund(game, idx, 0.65);
+                  const refundOut = sellPropertyRefund(game, idx, SELL_VALUE_RATE);
                   const gcol = c.group ? GROUP_COLORS[c.group] : '#0284c7';
                   return `
                     <div class="prop-row ${store.state.selectedCell === idx ? 'selected' : ''} ${p.mortgaged ? 'mortgaged' : ''} ${p.blackoutTurns > 0 ? 'blackout' : ''}" style="--gcolor:${gcol};" data-select-cell="${idx}">
@@ -556,7 +568,7 @@ export class GameHudView {
                         ${
                           c.type === 'property'
                             ? `<button class="btn btn-xs btn-emerald" data-prop-act="build" data-cell="${idx}" ${bErr ? `disabled title="${esc(bErr)}"` : ''}>+Nhà</button>
-                               <button class="btn btn-xs btn-soft" data-prop-act="sell" data-cell="${idx}" ${sErr ? `disabled title="${esc(sErr)}"` : ''}>-Hạ 60%</button>`
+                               <button class="btn btn-xs btn-soft" data-prop-act="sell" data-cell="${idx}" ${sErr ? `disabled title="${esc(sErr)}"` : ''}>-Hạ 95%</button>`
                             : ''
                         }
                         ${
@@ -564,7 +576,7 @@ export class GameHudView {
                             ? `<button class="btn btn-xs btn-primary" data-prop-act="unmortgage" data-cell="${idx}" ${uErr ? `disabled title="${esc(uErr)}"` : ''}>Chuộc</button>`
                             : `<button class="btn btn-xs btn-warn" data-prop-act="mortgage" data-cell="${idx}" ${mErr ? `disabled title="${esc(mErr)}"` : ''}>TC +${formatMoney(mortgageValue(idx))}</button>`
                         }
-                        <button class="btn btn-xs btn-danger" data-prop-act="sellProperty" data-cell="${idx}" ${canSellOut ? '' : 'disabled'}>Bán +${formatMoney(refundOut)}</button>
+                        <button class="btn btn-xs btn-danger" data-prop-act="sellProperty" data-cell="${idx}" ${canSellOut ? '' : 'disabled'}>Bán 95% +${formatMoney(refundOut)}</button>
                         <button class="btn btn-xs btn-sky" data-prop-act="giftProperty" data-cell="${idx}" ${canGiftNow ? '' : 'disabled'}>Tặng</button>
                       </div>
                     </div>
@@ -727,7 +739,7 @@ export class GameHudView {
         <div class="action-dock urgent">
           <span style="font-weight:800;color:#991b1b;">Nợ ${formatMoney(debt.amount)} (${esc(debt.reason)}) · Có ${formatMoney(me.money)}</span>
           <button class="btn btn-sm btn-emerald" data-game-act="payDebt" ${canPay ? '' : 'disabled'}>Trả nợ ngay</button>
-          <button class="btn btn-sm btn-warn" data-drawer-jump="props">Bán / Thế chấp</button>
+          <button class="btn btn-sm btn-warn" data-drawer-jump="props">Bán 95% / Thế chấp</button>
           <button class="btn btn-sm btn-danger" data-game-act="bankrupt">${canSurvive ? 'Xin thua' : 'Phá sản!'}</button>
         </div>
       `;
@@ -787,7 +799,7 @@ export class GameHudView {
         `;
       }
 
-      const tiers: Array<0 | 1 | 2 | 3> = [0, 1, 2, 3];
+      const tiers: Array<0 | 1> = [0, 1];
       return `
         <div class="action-dock buy-panel">
           <div class="buy-head">
@@ -800,14 +812,14 @@ export class GameHudView {
             </div>
             <button class="btn btn-xs btn-soft" data-game-act="decline">Bỏ qua <span class="kbd">D</span></button>
           </div>
-          <div class="tier-grid">
+          <div class="tier-grid cols-2">
             ${tiers
               .map((lv) => {
                 const err = canBuyLevel(game, me.id, cell.index, lv);
                 const total = buyTotalCost(cell.index, lv);
                 const rent = cell.rent![lv];
                 return `<button type="button" class="tier-btn" data-buy-level="${lv}" ${err ? `disabled title="${esc(err)}"` : ''}>
-                  <span class="tier-title">${lv === 0 ? 'Đất trống' : `${lv} nhà`}</span>
+                  <span class="tier-title">${lv === 0 ? 'Mua đất (Cắm cờ)' : 'Đất + 1 nhà'}</span>
                   <span class="tier-price num">${formatMoney(total)}</span>
                   <span class="tier-rent num">Thuê ${formatMoney(rent)}</span>
                 </button>`;
@@ -822,8 +834,12 @@ export class GameHudView {
       const cell = BOARD[game.pendingCell];
       const prop = game.props[cell.index]!;
       const swatch = cell.group ? GROUP_COLORS[cell.group] : '#0284c7';
-      const levels = ([1, 2, 3, 4, 5] as const).filter((lv) => lv > prop.houses);
-      const gridCls = levels.length <= 2 ? 'cols-2' : levels.length === 3 ? 'cols-3' : '';
+      const nextLv = Math.min(5, prop.houses + 1) as 1 | 2 | 3 | 4 | 5;
+      const err = canUpgradeTo(game, me.id, cell.index, nextLv);
+      const cost = cell.houseCost ?? 0;
+      const curRent = rentFor(game, cell.index);
+      const mult = prop.festival ? 2 : 1;
+      const nextRent = (cell.rent![nextLv] ?? 0) * mult;
       return `
         <div class="action-dock buy-panel">
           <div class="buy-head">
@@ -831,24 +847,17 @@ export class GameHudView {
               <span class="buy-swatch" style="background:${swatch};"></span>
               <div class="col" style="gap:0;">
                 <strong style="font-family:var(--font-head);font-size:17px;line-height:1.1;">Nâng cấp ${esc(cell.name)}</strong>
-                <span class="muted" style="font-size:11px;">Hiện tại: ${prop.houses === 0 ? 'Đất trống' : `${prop.houses} nhà`} · Mỗi cấp ${formatMoney(cell.houseCost ?? 0)}</span>
+                <span class="muted" style="font-size:11px;">Hiện tại: ${prop.houses === 0 ? 'Đất trống (Cắm cờ)' : `${prop.houses} nhà`} · Tối đa +1 cấp / lượt ghé</span>
               </div>
             </div>
             <button class="btn btn-xs btn-soft" data-game-act="decline">Để sau <span class="kbd">D</span></button>
           </div>
-          <div class="tier-grid ${gridCls}" style="${levels.length === 5 ? 'grid-template-columns:repeat(5,1fr);' : ''}">
-            ${levels
-              .map((lv) => {
-                const err = canUpgradeTo(game, me.id, cell.index, lv);
-                const cost = (lv - prop.houses) * (cell.houseCost ?? 0);
-                const rent = cell.rent![lv];
-                return `<button type="button" class="tier-btn ${lv === 5 ? 'hotel-btn' : ''}" data-upgrade-level="${lv}" ${err ? `disabled title="${esc(err)}"` : ''}>
-                  <span class="tier-title">${lv === 5 ? 'Khách Sạn' : `${lv} nhà`}</span>
-                  <span class="tier-price num">+${formatMoney(cost)}</span>
-                  <span class="tier-rent num">Thuê ${formatMoney(rent)}</span>
-                </button>`;
-              })
-              .join('')}
+          <div class="tier-grid cols-1">
+            <button type="button" class="tier-btn ${nextLv === 5 ? 'hotel-btn' : ''}" data-upgrade-level="${nextLv}" ${err ? `disabled title="${esc(err)}"` : ''}>
+              <span class="tier-title">Nâng lên ${nextLv === 5 ? 'Khách Sạn' : `${nextLv} nhà`}</span>
+              <span class="tier-price num">+${formatMoney(cost)}</span>
+              <span class="tier-rent num">Thuê ${formatMoney(curRent)} → ${formatMoney(nextRent)}</span>
+            </button>
           </div>
         </div>
       `;
@@ -908,10 +917,10 @@ export class GameHudView {
     }
 
     if (game.phase === 'awaitForcedGift') {
-      const choices = ownedBy(game, me.id);
+      const choices = eligibleForcedGiftCells(game, me.id);
       return `
         <div class="action-dock target-banner forcedGift">
-          <strong style="font-family:var(--font-head);font-size:14.5px;">Buộc tặng nhà: Chọn 1 mảnh đất chuyển cho đối thủ!</strong>
+          <strong style="font-family:var(--font-head);font-size:14.5px;">Buộc tặng nhà: Chọn 1 ô nhà thường chuyển cho đối thủ (không tính Bãi Biển)!</strong>
           <div class="row wrap" style="gap:4px;">
             ${choices
               .slice(0, 4)
@@ -923,10 +932,10 @@ export class GameHudView {
     }
 
     if (game.phase === 'awaitForcedSell') {
-      const choices = ownedBy(game, me.id);
+      const choices = eligibleForcedSellCells(game, me.id);
       return `
         <div class="action-dock target-banner forcedSell">
-          <strong style="font-family:var(--font-head);font-size:14.5px;">Giải tỏa: Chọn 1 mảnh đất buộc bán về Ngân hàng (60%)!</strong>
+          <strong style="font-family:var(--font-head);font-size:14.5px;">Giải tỏa: Chọn 1 ô nhà thường buộc bán về Ngân hàng (hoàn 95%, không tính Bãi Biển)!</strong>
           <div class="row wrap" style="gap:4px;">
             ${choices
               .slice(0, 4)
@@ -1057,7 +1066,7 @@ export class GameHudView {
     });
     this.root.querySelectorAll<HTMLButtonElement>('[data-buy-level]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const level = Number(btn.dataset.buyLevel) as 0 | 1 | 2 | 3;
+        const level = Number(btn.dataset.buyLevel) as 0 | 1;
         this.sendGameAction({ type: 'buy', level });
       });
     });
@@ -1099,8 +1108,8 @@ export class GameHudView {
           | 'giftProperty';
         if (type === 'sellProperty') {
           const g = snap.game;
-          const refund = g ? sellPropertyRefund(g, cell, 0.65) : 0;
-          if (!window.confirm(`Bán đứt ${BOARD[cell].name} về Ngân hàng để nhận ${formatMoney(refund)}?`)) return;
+          const refund = g ? sellPropertyRefund(g, cell, SELL_VALUE_RATE) : 0;
+          if (!window.confirm(`Bán đứt ${BOARD[cell].name} về Ngân hàng để nhận ${formatMoney(refund)} (hoàn 95% tổng giá trị)?`)) return;
           this.sendGameAction({ type: 'sellProperty', cell });
           return;
         }

@@ -572,6 +572,7 @@ input:focus, select:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba
 .tier-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
 .tier-grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
 .tier-grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+.tier-grid.cols-1 { grid-template-columns: 1fr; }
 .tier-btn {
   display: flex; flex-direction: column; align-items: center; gap: 2px;
   padding: 7px 8px; border-radius: 13px;
@@ -758,6 +759,7 @@ input:focus, select:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba
 .corner-banner.forcedGift { background: linear-gradient(135deg, #f3e8ff, #fecdd3); border-color: #7e22ce; }
 .corner-banner.sell { background: linear-gradient(135deg, #dcfce7, #a7f3d0); border-color: #047857; }
 .corner-banner.forcedSell { background: linear-gradient(135deg, #fee2e2, #fed7aa); border-color: #b91c1c; }
+.corner-banner.vipTax { background: linear-gradient(135deg, #fee2e2, #fecaca); border-color: #b91c1c; }
 .cb-title { font-family: var(--font-head); font-size: 20px; font-weight: 800; line-height: 1.1; }
 .cb-sub { font-size: 12.5px; font-weight: 700; color: var(--ink-soft); margin-top: 2px; }
 

@@ -224,11 +224,13 @@ export interface GameState {
   turnDurationSec: number;
   /** server khoá tạm đồng hồ lượt trong khi client phát hiệu ứng (tối đa 26s) */
   animLockUntil: number | null;
+  /** các ô nhà đã được nâng cấp/xây trong lượt hiện tại (khóa cứng tối đa +1 cấp/lượt) */
+  upgradedCellsThisTurn: number[];
 }
 
 export type Action =
   | { type: 'roll' }
-  | { type: 'buy'; level?: 0 | 1 | 2 | 3 }
+  | { type: 'buy'; level?: 0 | 1 }
   | { type: 'upgrade'; level: 1 | 2 | 3 | 4 | 5 }
   | { type: 'decline' }
   | { type: 'chooseFestival'; cell: number }
@@ -271,6 +273,7 @@ export type GameEvent =
     }
   | { type: 'festivalSet'; playerId: string; cell: number }
   | { type: 'rentFreeUsed'; playerId: string; cell: number; saved: number }
+  | { type: 'vipTax'; playerId: string; cell: number; amount: number; baseValue: number }
   | { type: 'demolish'; byPlayerId: string; ownerId: string; cell: number; prevHouses: number; houses: number }
   | { type: 'blackoutSet'; byPlayerId: string; ownerId: string; cell: number; turns: number }
   | { type: 'blackoutTick'; ownerId: string; cell: number; turnsLeft: number }

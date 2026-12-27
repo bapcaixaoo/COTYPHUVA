@@ -192,6 +192,7 @@ export class PacingController {
         e.type === 'corner' ||
         e.type === 'festivalSet' ||
         e.type === 'rentFreeUsed' ||
+        e.type === 'vipTax' ||
         e.type === 'demolish' ||
         e.type === 'blackoutSet' ||
         e.type === 'blackoutTick' ||
@@ -519,6 +520,22 @@ export class PacingController {
             this.onWorkingState(working);
             await sleep(ms(720, 260));
           }
+          break;
+        }
+        case 'vipTax': {
+          const subtitle =
+            ev.amount > 0
+              ? `Nộp ${formatMoney(ev.amount)} — Thuế VIP 10% tổng giá trị nhà (không tính bãi biển)`
+              : '0K — Chưa sở hữu ô nhà thường nào (không tính bãi biển)';
+          store.showCornerBanner(
+            {
+              kind: 'vipTax',
+              title: ev.amount > 0 ? 'THUẾ VIP (10%)' : 'THUẾ VIP — MIỄN ĐÓNG!',
+              subtitle,
+            },
+            ms(2000, 1100),
+          );
+          await sleep(ms(1150, 420));
           break;
         }
         case 'rentFreeUsed': {

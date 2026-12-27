@@ -1,13 +1,16 @@
 import './styles.css';
-import { AIRPORT_INDEX, BOARD, GROUP_COLORS, formatMoney, isOwnable } from '../../shared/board';
+import { AIRPORT_INDEX, BOARD, GROUP_COLORS, SELL_VALUE_RATE, formatMoney, isOwnable } from '../../shared/board';
 import {
+  calculateVipTax,
   currentPlayer,
   eligibleBlackoutCells,
   eligibleDemolishCells,
   eligibleFestivalCells,
+  eligibleForcedGiftCells,
+  eligibleForcedSellCells,
   getPlayer,
-  ownedBy,
   rentFor,
+  sellPropertyRefund,
 } from '../../shared/engine';
 import type { RoomSnapshot } from '../../shared/protocol';
 import type { GameState } from '../../shared/types';
@@ -130,7 +133,7 @@ const boardScene = new BoardScene(
         return;
       }
       if (game.phase === 'awaitForcedGift') {
-        const allowed = ownedBy(game, myId);
+        const allowed = eligibleForcedGiftCells(game, myId);
         if (allowed.includes(cellIndex)) {
           void net.sendAction({ type: 'chooseForcedGift', cell: cellIndex }).then((r) => {
             if (!r.ok) {
@@ -141,11 +144,11 @@ const boardScene = new BoardScene(
           return;
         }
         sound.playError();
-        store.toast('Hãy chọn 1 mảnh đất của bạn để buộc tặng!', 'warn');
+        store.toast('Hãy chọn 1 ô nhà thường của bạn để buộc tặng (không tính Bãi Biển)!', 'warn');
         return;
       }
       if (game.phase === 'awaitForcedSell') {
-        const allowed = ownedBy(game, myId);
+        const allowed = eligibleForcedSellCells(game, myId);
         if (allowed.includes(cellIndex)) {
           void net.sendAction({ type: 'chooseForcedSell', cell: cellIndex }).then((r) => {
             if (!r.ok) {
@@ -156,7 +159,7 @@ const boardScene = new BoardScene(
           return;
         }
         sound.playError();
-        store.toast('Hãy chọn 1 mảnh đất của bạn để buộc bán giải tỏa!', 'warn');
+        store.toast('Hãy chọn 1 ô nhà thường của bạn để buộc bán giải tỏa (không tính Bãi Biển)!', 'warn');
         return;
       }
     }
@@ -262,9 +265,9 @@ function commitSnapshot(snapshot: RoomSnapshot): void {
     } else if (isMyTurn && snapshot.game.phase === 'awaitBlackout' && myId) {
       boardScene.setTargetMode('blackout', eligibleBlackoutCells(snapshot.game, myId));
     } else if (isMyTurn && snapshot.game.phase === 'awaitForcedGift' && myId) {
-      boardScene.setTargetMode('forcedGift', ownedBy(snapshot.game, myId));
+      boardScene.setTargetMode('forcedGift', eligibleForcedGiftCells(snapshot.game, myId));
     } else if (isMyTurn && snapshot.game.phase === 'awaitForcedSell' && myId) {
-      boardScene.setTargetMode('forcedSell', ownedBy(snapshot.game, myId));
+      boardScene.setTargetMode('forcedSell', eligibleForcedSellCells(snapshot.game, myId));
     } else {
       boardScene.setTargetMode(null);
     }
@@ -405,15 +408,18 @@ function renderHoverTip(): void {
   const prop = game.props[cell.index];
   const owner = prop?.owner ? getPlayer(game, prop.owner) ?? null : null;
   const band = cell.group ? GROUP_COLORS[cell.group] : cell.type === 'beach' ? '#0284c7' : '#7a6652';
+  const myId = store.myPlayerId();
   const detail = isOwnable(cell.index)
     ? owner
       ? `<span style="color:${esc(owner.color)};font-weight:800;">${esc(owner.name)}</span> · ${
           prop && prop.blackoutTurns > 0
             ? `<b style="color:#4f46e5;">Cúp điện (${prop.blackoutTurns}v)</b>`
             : `Thuê: <b>${formatMoney(rentFor(game, cell.index))}</b>`
-        }`
+        } · Bán 95%: <b>${formatMoney(sellPropertyRefund(game, cell.index, SELL_VALUE_RATE))}</b>`
       : `Giá mua: <b style="color:#0f766e;">${formatMoney(cell.price ?? 0)}</b>`
-    : esc(cell.sub ?? '');
+    : cell.type === 'tax'
+      ? `10% tổng giá trị nhà (không tính bãi biển)${myId ? ` · Dự kiến: <b>${formatMoney(calculateVipTax(game, myId))}</b>` : ''}`
+      : esc(cell.sub ?? '');
 
   hoverTipLayer.innerHTML = `
     <div class="board-hover-tip" style="left:${Math.round(info.x)}px;top:${Math.round(info.y)}px;">

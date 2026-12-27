@@ -27,7 +27,7 @@ function drawRoundedRect(
 
 export class TextureLibrary {
   readonly textures: THREE.CanvasTexture[] = [];
-  private readonly tileCache = new Map<number, THREE.CanvasTexture>();
+  private readonly tileCache = new Map<string, THREE.CanvasTexture>();
   private readonly badgeCache = new Map<string, THREE.CanvasTexture>();
 
   async preloadAssets(): Promise<void> {
@@ -157,7 +157,12 @@ export class TextureLibrary {
     return tex;
   }
 
-  private drawBeachPattern(ctx: CanvasRenderingContext2D, W: number, H: number): void {
+  private drawBeachPattern(
+    ctx: CanvasRenderingContext2D,
+    W: number,
+    H: number,
+    ownerColor?: string | null,
+  ): void {
     const bg = ctx.createLinearGradient(0, 0, 0, H);
     bg.addColorStop(0, '#bae6fd');
     bg.addColorStop(0.45, '#e0f2fe');
@@ -166,21 +171,48 @@ export class TextureLibrary {
     ctx.fillStyle = bg;
     ctx.fillRect(16, 16, W - 32, H - 32);
 
-    // Sân tròn cát vàng & sóng xanh ngay chính giữa ô để đặt Resort & tên Bãi Biển
+    // Sân tròn cát vàng & sóng xanh ngay chính giữa ô — khi có chủ, nhuộm màu viền điểm nhấn & biểu tượng dù biển theo màu chủ sở hữu
     const cy = Math.round(H * 0.5);
+    const radius = Math.round(W * 0.34);
     ctx.save();
     ctx.beginPath();
-    ctx.arc(W / 2, cy, Math.round(W * 0.34), 0, Math.PI * 2);
-    const sea = ctx.createRadialGradient(W / 2, cy, 32, W / 2, cy, Math.round(W * 0.34));
+    ctx.arc(W / 2, cy, radius, 0, Math.PI * 2);
+    const sea = ctx.createRadialGradient(W / 2, cy, 32, W / 2, cy, radius);
     sea.addColorStop(0, '#fffbeb');
     sea.addColorStop(0.58, '#fef3c7');
     sea.addColorStop(0.82, '#7dd3fc');
     sea.addColorStop(1, '#0284c7');
     ctx.fillStyle = sea;
     ctx.fill();
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = ownerColor ? 22 : 10;
+    ctx.strokeStyle = ownerColor ?? 'rgba(255,255,255,0.9)';
     ctx.stroke();
+
+    if (ownerColor) {
+      // Vòng nhấn sáng mảnh bên trong viền màu chủ sở hữu
+      ctx.beginPath();
+      ctx.arc(W / 2, cy, radius - 14, 0, Math.PI * 2);
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.stroke();
+
+      // Dải cờ/dù bãi biển cách điệu mang màu chủ sở hữu ở mép trên ô biển
+      drawRoundedRect(ctx, 48, 34, W - 96, 84, 42);
+      ctx.fillStyle = ownerColor;
+      ctx.fill();
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = '#1f1610';
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `900 44px ${FONT_BODY}`;
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = 'rgba(0,0,0,0.36)';
+      ctx.strokeText('BÃI BIỂN · ĐÃ SỞ HỮU', W / 2, 78);
+      ctx.fillText('BÃI BIỂN · ĐÃ SỞ HỮU', W / 2, 78);
+    }
     ctx.restore();
   }
 
@@ -254,9 +286,15 @@ export class TextureLibrary {
   }
 
   /** Vẽ hoặc lấy texture đã cache cho 1 ô (768×960 thường, 768×768 góc — siêu nét chuẩn in ấn ở góc lài 32°) */
-  createTileTexture(cell: Cell, anisotropy = 8, forceRedraw = false): THREE.CanvasTexture {
+  createTileTexture(
+    cell: Cell,
+    anisotropy = 8,
+    forceRedraw = false,
+    ownerColor?: string | null,
+  ): THREE.CanvasTexture {
+    const cacheKey = `${cell.index}|${ownerColor ?? ''}`;
     if (!forceRedraw) {
-      const cached = this.tileCache.get(cell.index);
+      const cached = this.tileCache.get(cacheKey);
       if (cached) {
         cached.anisotropy = anisotropy;
         return cached;
@@ -449,15 +487,15 @@ export class TextureLibrary {
           );
         }
       } else if (cell.type === 'beach') {
-        this.drawBeachPattern(ctx, W, H);
+        this.drawBeachPattern(ctx, W, H, ownerColor);
         this.drawCenteredWordPerLine(ctx, W, H * 0.5, cell.name, W - 92, '#0c4a6e');
         this.drawOuterPricePill(
           ctx,
           W,
           flipReadable ? 34 : H - 146,
           formatMoney(cell.price ?? 200),
-          '#0284c7',
-          '#075985',
+          ownerColor ?? '#0284c7',
+          ownerColor ? '#1f1610' : '#075985',
         );
       } else {
         const tintMap: Record<string, string> = {
@@ -468,7 +506,7 @@ export class TextureLibrary {
         const accentMap: Record<string, { bg: string; border: string; badge: string; tag: string }> = {
           chance: { bg: '#d97706', border: '#92400e', badge: '?', tag: 'RÚT THẺ' },
           chest: { bg: '#0284c7', border: '#075985', badge: 'QUÀ', tag: 'MAY MẮN' },
-          tax: { bg: '#dc2626', border: '#7f1d1d', badge: '%', tag: formatMoney(cell.taxAmount ?? 0) },
+          tax: { bg: '#dc2626', border: '#7f1d1d', badge: '%', tag: '10% NHÀ' },
         };
         const cfg = accentMap[cell.type] ?? accentMap.chance;
 
@@ -508,10 +546,10 @@ export class TextureLibrary {
       ctx.restore();
     }
 
-    const existing = this.tileCache.get(cell.index);
+    const existing = this.tileCache.get(cacheKey);
     if (existing) existing.dispose();
     const tex = this.register(canvas, anisotropy);
-    this.tileCache.set(cell.index, tex);
+    this.tileCache.set(cacheKey, tex);
     return tex;
   }
 
